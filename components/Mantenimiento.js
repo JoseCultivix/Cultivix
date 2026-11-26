@@ -25,11 +25,12 @@ export function HistorialEquipo({ equipo, de, onCambio }) {
   const { empresaId, esGestor, trabajadores } = useApp();
   const [lista, setLista] = useState(null);
   const [horas, setHoras] = useState(null);
-  const [form, setForm] = useState(null); // { registro?, tipo }
+  const [form, setForm] = useState(null); // { registro?, tipo, enlazar? }
+  const [sueltos, setSueltos] = useState([]); // compras imputadas a este equipo sin reparación
   const col = de === "maquina" ? "maquinaria_id" : "apero_id";
 
   async function cargar() {
-    const [{ data }, h] = await Promise.all([
+    const [{ data }, h, imp] = await Promise.all([
       supabase
         .from("mantenimientos")
         .select("*, proveedores(nombre), trabajadores(nombre, coste_hora), albaranes_compra_lineas(id, descripcion, importe, categoria, albaran_id, albaranes_compra(fecha, numero, tipo_documento, proveedores(nombre)))")
@@ -37,9 +38,23 @@ export function HistorialEquipo({ equipo, de, onCambio }) {
         .order("fecha", { ascending: false })
         .order("created_at", { ascending: false }),
       de === "maquina" ? supabase.from("v_horas_equipo").select("*").eq("maquinaria_id", equipo.id).maybeSingle() : Promise.resolve({ data: null }),
+      supabase
+        .from("compras_imputaciones")
+        .select("porcentaje, albaranes_compra_lineas(id, descripcion, importe, categoria, mantenimiento_id, albaran_id, compras_imputaciones(id), albaranes_compra(fecha, numero, tipo_documento, proveedores(nombre)))")
+        .eq(col, equipo.id),
     ]);
     setLista(data || []);
     setHoras(h.data);
+    // Gastos que se apuntaron en Compras e imputaron a esta máquina, sin enlazarlos a una reparación
+    setSueltos(
+      (imp.data || [])
+        .filter((i) => i.albaranes_compra_lineas && !i.albaranes_compra_lineas.mantenimiento_id)
+        .map((i) => {
+          const l = i.albaranes_compra_lineas;
+          const parte = i.porcentaje != null ? +i.porcentaje / 100 : 1 / Math.max(1, l.compras_imputaciones?.length || 1);
+          return { ...l, parte, importe_equipo: (+l.importe || 0) * parte, fecha: l.albaranes_compra?.fecha };
+        })
+    );
   }
   useEffect(() => {
     cargar();
@@ -52,6 +67,7 @@ export function HistorialEquipo({ equipo, de, onCambio }) {
         de={de}
         registro={form.registro}
         tipoInicial={form.tipo}
+        enlazarInicial={form.enlazar}
         onCancelar={() => setForm(null)}
         onHecho={async () => {
           setForm(null);
@@ -64,7 +80,9 @@ export function HistorialEquipo({ equipo, de, onCambio }) {
 
   const coste = (m) => (m.albaranes_compra_lineas || []).reduce((s, l) => s + (+l.importe || 0), 0) + (m.donde === "propios" ? (+m.horas_mano_obra || 0) * (+m.trabajadores?.coste_hora || 0) : 0);
   const anio = String(new Date().getFullYear());
-  const gastoAnio = lista.filter((m) => m.fecha?.startsWith(anio)).reduce((s, m) => s + coste(m), 0);
+  const gastoAnio =
+    lista.filter((m) => m.fecha?.startsWith(anio)).reduce((s, m) => s + coste(m), 0) + sueltos.filter((l) => l.fecha?.startsWith(anio)).reduce((s, l) => s + l.importe_equipo, 0);
+  const historial = [...lista.map((m) => ({ ...m, _clase: "mant" })), ...(esGestor ? sueltos.map((l) => ({ ...l, _clase: "gasto" })) : [])].sort((a, b) => (b.fecha || "").localeCompare(a.fecha || ""));
   const pendientes = lista.filter((m) => m.estado === "pendiente").length;
 
   return (
@@ -97,8 +115,35 @@ export function HistorialEquipo({ equipo, de, onCambio }) {
       </div>
 
       <p className="pt-1 text-sm font-bold text-stone-700">Historial</p>
-      {!lista.length && <p className="text-stone-500">Todavía no hay nada apuntado.</p>}
-      {lista.map((m) => {
+      {!historial.length && <p className="text-stone-500">Todavía no hay nada apuntado.</p>}
+      {historial.map((m) => {
+        if (m._clase === "gasto") {
+          const doc = m.albaranes_compra;
+          return (
+            <div key={"g" + m.id} className="rounded-2xl border border-dashed border-stone-300 bg-white p-3 shadow-sm">
+              <span className="flex items-start justify-between gap-2">
+                <span className="font-extrabold text-olivo-900">
+                  🧾 Gasto de compras
+                  <span className="ml-1 text-sm font-normal text-stone-500">{fechaCorta(m.fecha)}</span>
+                </span>
+                <b>{euros(m.importe_equipo)}</b>
+              </span>
+              <span className="block text-[15px] text-stone-700">{m.descripcion}</span>
+              <span className="block text-sm text-stone-500">
+                {[doc?.proveedores?.nombre, doc?.numero ? `${doc.tipo_documento === "factura" ? "Factura" : doc.tipo_documento === "ticket" ? "Ticket" : "Albarán"} ${doc.numero}` : null, m.parte < 1 ? `${Math.round(m.parte * 100)} % de ${euros(+m.importe)}` : null]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+              <button
+                type="button"
+                onClick={() => setForm({ tipo: m.categoria === "repuesto" ? "averia" : "reparacion", enlazar: m })}
+                className="mt-1.5 text-sm font-bold text-olivo-700 underline"
+              >
+                🔧 Pasarlo a una avería o reparación
+              </button>
+            </div>
+          );
+        }
         const t = tipoMant(m.tipo);
         const c = coste(m);
         return (
@@ -134,15 +179,16 @@ export function HistorialEquipo({ equipo, de, onCambio }) {
 }
 
 /** Alta o edición de un mantenimiento/reparación con su gasto. */
-function FormMantenimiento({ equipo, de, registro, tipoInicial, onHecho, onCancelar }) {
+function FormMantenimiento({ equipo, de, registro, tipoInicial, enlazarInicial, onHecho, onCancelar }) {
   const { empresaId, esGestor, trabajadores, notificar } = useApp();
   const r = registro || {};
+  const en = enlazarInicial;
   const [f, setF] = useState({
     tipo: r.tipo || tipoInicial || "averia",
-    estado: r.estado || (tipoInicial === "averia" || (!registro && !tipoInicial) ? "pendiente" : "hecho"),
-    fecha: r.fecha || hoy(),
+    estado: en ? "hecho" : r.estado || (tipoInicial === "averia" || (!registro && !tipoInicial) ? "pendiente" : "hecho"),
+    fecha: r.fecha || en?.fecha || hoy(),
     fecha_fin: r.fecha_fin || "",
-    descripcion: r.descripcion || "",
+    descripcion: r.descripcion || (en ? `Cambio de ${en.descripcion}` : ""),
     observaciones: r.observaciones || "",
     donde: r.donde || "propios",
     taller: r.proveedores?.nombre || "",
@@ -154,8 +200,8 @@ function FormMantenimiento({ equipo, de, registro, tipoInicial, onHecho, onCance
   });
   const [enlazadas, setEnlazadas] = useState(r.albaranes_compra_lineas || []);
   const [quitar, setQuitar] = useState([]);
-  const [candidatas, setCandidatas] = useState(null);
-  const [elegidas, setElegidas] = useState([]);
+  const [candidatas, setCandidatas] = useState(en ? [en] : null);
+  const [elegidas, setElegidas] = useState(en ? [en.id] : []);
   const [compra, setCompra] = useState(null); // gasto nuevo
   const [proveedores, setProveedores] = useState([]);
   const [guardando, setGuardando] = useState(false);
