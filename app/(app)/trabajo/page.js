@@ -24,7 +24,12 @@ function Trabajo() {
   const navegar = useNavegar();
   const q = useSearchParams();
   const [enCurso, setEnCurso] = useState(null);
-  const [modo, setModo] = useState(q.get("modo") === "hecho" ? "completo" : "iniciar");
+  // Desde el calendario: /trabajo?fecha=AAAA-MM-DD&volver=/calendario?dia=…
+  const hoyLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const fechaQ = /^\d{4}-\d{2}-\d{2}$/.test(q.get("fecha") || "") && q.get("fecha") <= hoyLocal ? q.get("fecha") : null;
+  const otroDia = fechaQ && fechaQ !== hoyLocal;
+  const volver = (q.get("volver") || "").startsWith("/calendario") ? q.get("volver") : null;
+  const [modo, setModo] = useState(q.get("modo") === "hecho" || otroDia ? "completo" : "iniciar");
   const [cerrando, setCerrando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [, tick] = useState(0);
@@ -68,7 +73,8 @@ function Trabajo() {
   const inicial = {
     labor_id: lab?.id || null,
     ...habitualesDe(lab),
-    recinto_ids: q.get("recintos") ? q.get("recintos").split(",") : deteccion?.recinto ? [deteccion.recinto.id] : [],
+    recinto_ids: q.get("recintos") ? q.get("recintos").split(",") : deteccion?.recinto && !otroDia ? [deteccion.recinto.id] : [],
+    ...(fechaQ ? { fecha: fechaQ } : {}),
   };
 
   async function empezar(payload) {
@@ -117,7 +123,7 @@ function Trabajo() {
       guardarTrabajoEnCurso(null);
       setCerrando(false);
       notificar(r.enCola ? "Guardado en el móvil. Se enviará al tener cobertura." : esGestor ? "Trabajo guardado ✓" : "Enviado al encargado para validar ✓");
-      navegar("/");
+      navegar(volver || "/");
     } catch (e) {
       notificar(e.message, "error");
     } finally {
@@ -136,7 +142,7 @@ function Trabajo() {
         gps_inicio: gps,
       });
       notificar(r.enCola ? "Guardado en el móvil. Se enviará al tener cobertura." : "Trabajo guardado ✓");
-      navegar("/");
+      navegar(volver || "/");
     } catch (e) {
       notificar(e.message, "error");
     } finally {
@@ -205,7 +211,12 @@ function Trabajo() {
   // ---------- nuevo trabajo ----------
   return (
     <Pagina titulo="Registrar trabajo" subtitulo={deteccion?.recinto ? `📍 Estás en ${nombreRecinto(deteccion.recinto, deteccion.recinto.n_en_parcela)}` : undefined}>
-      <div className="mb-5 grid grid-cols-2 gap-1 rounded-2xl bg-stone-200/70 p-1 font-bold">
+      {otroDia && (
+        <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-[15px] font-bold text-amber-900">
+          📅 Apuntando un trabajo del {new Date(fechaQ + "T12:00:00").toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" })}
+        </p>
+      )}
+      <div className={`mb-5 grid-cols-2 gap-1 rounded-2xl bg-stone-200/70 p-1 font-bold ${otroDia ? "hidden" : "grid"}`}>
         <button type="button" onClick={() => setModo("iniciar")} className={`rounded-xl py-3 ${modo === "iniciar" ? "bg-white text-olivo-800 shadow" : "text-stone-600"}`}>
           ▶ Empiezo ahora
         </button>

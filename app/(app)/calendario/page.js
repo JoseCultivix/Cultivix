@@ -87,8 +87,17 @@ export default function Calendario() {
       setHojaTarea({ modo: "nueva", tarea: { fecha: sumar(hoyISO(), 1), recinto_ids: [], trabajador_ids: [], datos: {} } });
     }
   }, [puedePlanificar]);
+  // ?dia=AAAA-MM-DD abre directamente ese día (al volver de apuntar un trabajo)
   const [vista, setVista] = useState("mes");
   const [ref, setRef] = useState(hoyISO());
+  useEffect(() => {
+    const d = new URLSearchParams(window.location.search).get("dia");
+    if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
+      setRef(d);
+      setVista("dia");
+      window.history.replaceState(window.history.state, "", "/calendario");
+    }
+  }, []);
   const [filtroTrab, setFiltroTrab] = useState("todos");
   const [filtroLabor, setFiltroLabor] = useState("");
   const [filtroRecinto, setFiltroRecinto] = useState("");
@@ -355,11 +364,28 @@ export default function Calendario() {
 
   return (
     <Pagina titulo="Calendario" subtitulo="Lo hecho y lo que hay que hacer" volver="/mas">
-      {puedePlanificar && (
-        <Boton className="mb-3 w-full" onClick={nuevaTarea}>
-          📌 Planificar tarea
-        </Boton>
-      )}
+      {(() => {
+        // En la vista de un día, los botones usan ese día (no hoy)
+        const delDia = vista === "dia";
+        const apuntar = delDia && ref <= hoy;
+        const planificar = puedePlanificar && (!delDia || ref >= hoy);
+        if (!apuntar && !planificar) return null;
+        const etiqueta = ref === hoy ? "de hoy" : `del ${corta(ref)}`;
+        return (
+          <div className="mb-3 flex gap-2">
+            {apuntar && (
+              <Boton className="flex-1" href={`/trabajo?fecha=${ref}&volver=${encodeURIComponent(`/calendario?dia=${ref}`)}`}>
+                ➕ Apuntar trabajo {etiqueta}
+              </Boton>
+            )}
+            {planificar && (
+              <Boton className="flex-1" variante={apuntar ? "secundario" : undefined} onClick={nuevaTarea}>
+                📌 Planificar tarea{delDia ? ` ${etiqueta}` : ""}
+              </Boton>
+            )}
+          </div>
+        );
+      })()}
       {atrasadasF.length > 0 && (
         <button type="button" onClick={() => setHojaTarea({ modo: "atrasadas" })} className="mb-3 w-full rounded-2xl border-2 border-red-200 bg-red-50 px-4 py-3 text-left font-bold text-red-800">
           ⚠️ {atrasadasF.length} tarea(s) planificada(s) sin hacer de días pasados ›
@@ -464,7 +490,7 @@ export default function Calendario() {
             ) : (
               <Vacio icono="📅" titulo="Nada este día" texto={filtroTrab !== "todos" || filtroLabor || filtroRecinto ? "Prueba a quitar los filtros." : "No hay partes registrados."}>
                 <div className="flex flex-col gap-2">
-                  {ref <= hoy && <Boton href="/trabajo">Registrar trabajo</Boton>}
+                  {ref <= hoy && <Boton href={`/trabajo?fecha=${ref}&volver=${encodeURIComponent(`/calendario?dia=${ref}`)}`}>Apuntar trabajo de este día</Boton>}
                   {puedePlanificar && ref >= hoy && (
                     <Boton variante="secundario" onClick={nuevaTarea}>
                       📌 Planificar tarea
