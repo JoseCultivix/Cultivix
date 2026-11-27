@@ -31,6 +31,8 @@ export default function ComprobacionFito({ producto, recintos, cultivos, dosisHa
   }, [clave, online]); // eslint-disable-line
 
   if (!producto || !["fitosanitario", "herbicida"].includes(producto.tipo)) return null;
+  // Abonos, bioestimulantes y coadyuvantes no están en el Registro de Fitosanitarios
+  if (producto.tipo && !["fitosanitario", "herbicida"].includes(producto.tipo)) return null;
   if (!producto.numero_registro)
     return (
       <p className="mt-1 rounded-lg bg-amber-50 px-2 py-1 text-xs text-amber-900">

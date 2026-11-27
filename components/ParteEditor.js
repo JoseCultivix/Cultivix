@@ -128,6 +128,20 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
     [productos]
   );
 
+  // Productos agrupados: lo del tipo de la labor primero, y luego lo que puede ir en el mismo caldo
+  const gruposProductos = useMemo(() => {
+    const fito = productosOrdenados.filter((p) => ["fitosanitario", "herbicida"].includes(p.tipo));
+    const nutri = productosOrdenados.filter((p) => ["fertilizante", "bioestimulante"].includes(p.tipo));
+    const otros = productosOrdenados.filter((p) => !["fitosanitario", "herbicida", "fertilizante", "bioestimulante", "semilla", "gasoil", "repuesto", "material"].includes(p.tipo));
+    const g = [
+      { clave: "fito", titulo: "Fitosanitarios", lista: fito },
+      { clave: "nutri", titulo: labor?.categoria === "fertilizacion" ? "Abonos y bioestimulantes" : "Abonos foliares y bioestimulantes", lista: nutri },
+      { clave: "otros", titulo: "Mojantes, correctores y otros", lista: otros },
+    ];
+    if (labor?.categoria === "fertilizacion") g.unshift(g.splice(1, 1)[0]);
+    return g.filter((x) => x.lista.length);
+  }, [productosOrdenados, labor?.categoria]);
+
   function toggleProducto(id) {
     if (prods.some((p) => p.producto_id === id)) setProds(prods.filter((p) => p.producto_id !== id));
     else {
@@ -261,29 +275,37 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
       )}
       {esAplicacion && !soloMaterias && (
         <div className="rounded-2xl border-2 border-tierra-100 bg-tierra-50 p-3">
-          <p className="mb-2 text-sm font-bold text-tierra-700">Productos aplicados</p>
-          <Fichas
-            multiple
-            opciones={productosOrdenados.map((p) => ({
-              value: p.id,
-              label: p.nombre,
-              extra: p.stock != null ? `${num(p.stock, 1)} ${p.unidad}` : null,
-            }))}
-            valor={prods.map((p) => p.producto_id)}
-            onCambio={(ids) => {
-              const actual = prods.map((p) => p.producto_id);
-              const cambiado = ids.find((i) => !actual.includes(i)) || actual.find((i) => !ids.includes(i));
-              if (cambiado) toggleProducto(cambiado);
-            }}
-            vacio="Todavía no tienes productos dados de alta."
-          />
+          <p className="text-sm font-bold text-tierra-700">{labor.categoria === "fertilizacion" ? "Productos aplicados" : "Productos del caldo"}</p>
+          {labor.categoria !== "fertilizacion" && (
+            <p className="mb-2 text-xs text-tierra-700">Si en la misma pasada echas abono foliar, bioestimulante o mojante, añádelos aquí también: cada uno irá a su registro del cuaderno.</p>
+          )}
+          {gruposProductos.map((g) => (
+            <div key={g.clave} className="mb-2">
+              {gruposProductos.length > 1 && <p className="mb-1 mt-2 text-xs font-bold uppercase tracking-wide text-stone-500">{g.titulo}</p>}
+              <Fichas
+                multiple
+                opciones={g.lista.map((p) => ({
+                  value: p.id,
+                  label: p.nombre,
+                  extra: p.stock != null ? `${num(p.stock, 1)} ${p.unidad}` : null,
+                }))}
+                valor={prods.map((p) => p.producto_id).filter((id) => g.lista.some((x) => x.id === id))}
+                onCambio={(ids) => {
+                  const actual = prods.map((p) => p.producto_id).filter((id) => g.lista.some((x) => x.id === id));
+                  const cambiado = ids.find((i) => !actual.includes(i)) || actual.find((i) => !ids.includes(i));
+                  if (cambiado) toggleProducto(cambiado);
+                }}
+              />
+            </div>
+          ))}
+          {!productosOrdenados.length && <p className="text-sm text-stone-500">Todavía no tienes productos dados de alta.</p>}
           {!esGestor || !online ? null : !nuevoProducto ? (
             <button type="button" onClick={() => setNuevoProducto(true)} className="mt-2 text-sm font-bold text-tierra-700 underline">
               ➕ Añadir un producto que no está en la lista
             </button>
           ) : (
             <NuevoProductoRapido
-              tipo={labor.categoria === "fertilizacion" ? "fertilizante" : labor.categoria === "herbicida" ? "herbicida" : "fitosanitario"}
+              tipoInicial={labor.categoria === "fertilizacion" ? "fertilizante" : labor.categoria === "herbicida" ? "herbicida" : "fitosanitario"}
               cultivosElegidos={recintos.filter((r) => recintoIds.includes(r.id)).map((r) => r.cultivo_id)}
               onCancelar={() => setNuevoProducto(false)}
               onCreado={(pr) => {
@@ -297,7 +319,10 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
             return (
               <div key={p.producto_id} className="mt-3">
               <div className="flex items-center gap-2">
-                <span className="min-w-0 flex-1 truncate font-semibold">{pr?.nombre}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">
+                  {pr?.nombre}
+                  {labor.categoria !== "fertilizacion" && ["fertilizante", "bioestimulante"].includes(pr?.tipo) && <span className="ml-1 text-xs font-normal text-olivo-700">· va al registro de fertilización</span>}
+                </span>
                 <input
                   inputMode="decimal"
                   className={`${claseInput} w-24 text-right`}
@@ -479,9 +504,11 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
 }
 
 // Alta rápida de un producto desde el propio tratamiento (cuando aún no se ha apuntado la compra)
-function NuevoProductoRapido({ tipo, cultivosElegidos, onCreado, onCancelar }) {
+function NuevoProductoRapido({ tipoInicial, cultivosElegidos, onCreado, onCancelar }) {
   const { empresaId, cultivos, recargar, notificar } = useApp();
-  const esFito = tipo !== "fertilizante";
+  const [tipo, setTipo] = useState(tipoInicial);
+  const esFito = tipo === "fitosanitario" || tipo === "herbicida";
+  const esAbono = tipo === "fertilizante" || tipo === "bioestimulante";
   const codigos = [...new Set(cultivosElegidos.map((id) => cultivos.find((c) => c.id === id)?.codigo_mapa).filter(Boolean))];
   const [f, setF] = useState({ nombre: "", unidad: esFito ? "l" : "kg", numero_registro: "", materia_activa: "", plazo_seguridad_dias: null, riqueza_n: "", riqueza_p2o5: "", riqueza_k2o: "" });
   const [guardando, setGuardando] = useState(false);
@@ -508,9 +535,9 @@ function NuevoProductoRapido({ tipo, cultivosElegidos, onCreado, onCancelar }) {
           numero_registro: esFito ? f.numero_registro || null : null,
           materia_activa: esFito ? f.materia_activa || null : null,
           plazo_seguridad_dias: esFito ? f.plazo_seguridad_dias : null,
-          riqueza_n: esFito ? null : n(f.riqueza_n),
-          riqueza_p2o5: esFito ? null : n(f.riqueza_p2o5),
-          riqueza_k2o: esFito ? null : n(f.riqueza_k2o),
+          riqueza_n: esAbono ? n(f.riqueza_n) : null,
+          riqueza_p2o5: esAbono ? n(f.riqueza_p2o5) : null,
+          riqueza_k2o: esAbono ? n(f.riqueza_k2o) : null,
         })
         .select("*")
         .single();
@@ -536,6 +563,19 @@ function NuevoProductoRapido({ tipo, cultivosElegidos, onCreado, onCancelar }) {
   return (
     <div className="mt-3 space-y-2 rounded-2xl border-2 border-tierra-200 bg-white p-3">
       <p className="font-bold text-tierra-800">Nuevo producto</p>
+      <div className="flex flex-wrap gap-1.5">
+        {[
+          ["fitosanitario", "Fitosanitario"],
+          ["herbicida", "Herbicida"],
+          ["fertilizante", "Abono"],
+          ["bioestimulante", "Bioestimulante"],
+          ["otro", "Mojante / otro"],
+        ].map(([v, t]) => (
+          <button key={v} type="button" onClick={() => setTipo(v)} className={`rounded-full px-3 py-1.5 text-sm font-bold ${tipo === v ? "bg-tierra-700 text-white" : "border border-stone-200 bg-white text-stone-700"}`}>
+            {t}
+          </button>
+        ))}
+      </div>
       {esFito && <BuscarRegistro onElegir={elegir} codigos={codigos} />}
       {esFito && f.numero_registro && (
         <p className="rounded-xl bg-olivo-50 p-2 text-sm text-olivo-900">
@@ -555,7 +595,7 @@ function NuevoProductoRapido({ tipo, cultivosElegidos, onCreado, onCancelar }) {
             ))}
           </select>
         </Campo>
-        {!esFito &&
+        {esAbono &&
           [
             ["riqueza_n", "N %"],
             ["riqueza_p2o5", "P₂O₅ %"],
