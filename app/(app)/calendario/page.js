@@ -113,7 +113,7 @@ export default function Calendario() {
     const { data, error } = await supabase
       .from("partes_trabajo")
       .select(
-        "*, partes_trabajo_recintos(recinto_id), partes_trabajo_trabajadores(trabajador_id, horas), partes_trabajo_maquinaria(maquinaria_id), partes_trabajo_aperos(apero_id), riegos_parte(sistema, m3_ha, volumen_m3, fertirrigacion), aplicaciones(tipo, plaga_o_motivo, metodo_aplicacion, justificacion, volumen_caldo_l_ha, aplicaciones_productos(producto_id, dosis_ha, unidad_dosis, cantidad_total))"
+        "*, partes_trabajo_recintos(recinto_id), partes_trabajo_trabajadores(trabajador_id, horas), partes_trabajo_maquinaria(maquinaria_id), partes_trabajo_aperos(apero_id), riegos_parte(sistema, m3_ha, volumen_m3, fertirrigacion), aplicaciones(tipo, plaga_o_motivo, metodo_aplicacion, justificacion, volumen_caldo_l_ha, bbch, estado_fenologico, aplicaciones_productos(producto_id, dosis_ha, unidad_dosis, cantidad_total))"
       )
       .eq("empresa_id", empresaId)
       .gte("fecha", desde)
@@ -597,6 +597,8 @@ export default function Calendario() {
                     plaga_o_motivo: detalle.aplicaciones[0].plaga_o_motivo,
                     metodo_aplicacion: detalle.aplicaciones[0].metodo_aplicacion,
                     justificacion: detalle.aplicaciones[0].justificacion,
+                    bbch: detalle.aplicaciones[0].bbch,
+                    estado_fenologico: detalle.aplicaciones[0].estado_fenologico,
                     volumen_caldo_l_ha: detalle.aplicaciones[0].volumen_caldo_l_ha,
                     productos: detalle.aplicaciones[0].aplicaciones_productos,
                   }
@@ -1051,6 +1053,7 @@ function Detalle({ p, nomTrab, recintos, maquinaria, aperos, productos, children
               {x.cantidad_total != null ? <span className="font-normal text-stone-500"> (total {num(x.cantidad_total, 2)})</span> : null}
             </p>
           ))}
+          {ap.estado_fenologico && <p className="text-stone-500">Estado del cultivo: {ap.estado_fenologico}{ap.bbch ? ` (BBCH ${ap.bbch})` : ""}</p>}
           {ap.justificacion && <p className="text-stone-500">Justificación: {ap.justificacion}</p>}
         </Fila>
       )}

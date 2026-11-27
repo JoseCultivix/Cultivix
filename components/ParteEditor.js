@@ -6,6 +6,9 @@ import { euros, hoyISO, nombreRecinto, num } from "@/lib/formato";
 import ComprobacionFito from "./ComprobacionFito";
 import MateriasRecomendadas from "./MateriasRecomendadas";
 import { supabase } from "@/lib/supabase";
+import { estadosDe, grupoFenologico } from "@/lib/fenologia";
+import BuscarRegistro from "./BuscarRegistro";
+import { usosRegistro } from "@/lib/fitos";
 
 const SISTEMAS_RIEGO = [["goteo", "Goteo"], ["aspersion", "Aspersión"], ["microaspersion", "Microaspersión"], ["gravedad", "A manta / gravedad"], ["pivot", "Pívot"], ["otro", "Otro"]];
 
@@ -58,6 +61,8 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
   const [motivo, setMotivo] = useState(inicial.aplicacion?.plaga_o_motivo || "");
   const [metodo, setMetodo] = useState(inicial.aplicacion?.metodo_aplicacion || "");
   const [justificacion, setJustificacion] = useState(inicial.aplicacion?.justificacion || "");
+  const [fenologia, setFenologia] = useState(inicial.aplicacion?.bbch ? { bbch: inicial.aplicacion.bbch, estado: inicial.aplicacion.estado_fenologico } : null);
+  const [nuevoProducto, setNuevoProducto] = useState(false);
   const [caldo, setCaldo] = useState(inicial.aplicacion?.volumen_caldo_l_ha ?? "");
   const [riego, setRiego] = useState({ sistema: inicial.riego?.sistema || "", m3_ha: inicial.riego?.m3_ha ?? "", volumen_m3: inicial.riego?.volumen_m3 ?? "", porHa: inicial.riego?.volumen_m3 != null && inicial.riego?.m3_ha == null ? false : true, fertirrigacion: !!inicial.riego?.fertirrigacion });
   const [verTodasLabores, setVerTodasLabores] = useState(false);
@@ -168,6 +173,8 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
         plaga_o_motivo: motivo || null,
         metodo_aplicacion: metodo || null,
         justificacion: justificacion || null,
+        bbch: fenologia?.bbch || null,
+        estado_fenologico: fenologia?.estado || null,
         volumen_caldo_l_ha: caldo === "" ? null : String(caldo).replace(",", "."),
         productos: prods.map((p) => ({ ...p, dosis_ha: String(p.dosis_ha).replace(",", ".") })),
       };
@@ -184,9 +191,19 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
     onGuardar(payload);
   }
 
+  // Estado del cultivo (BBCH): según el cultivo de las parcelas elegidas
+  const grupoFeno = useMemo(() => {
+    const grupos = recintos.filter((r) => recintoIds.includes(r.id)).map((r) => grupoFenologico(r.cultivo)).filter(Boolean);
+    return grupos.includes("lenosos") ? "lenosos" : grupos[0] || null;
+  }, [recintoIds, recintos]);
+  const pideFeno = esAplicacion && !planificar && !soloMaterias && !!grupoFeno;
+  const esTratamiento = esAplicacion && labor?.categoria !== "fertilizacion";
+
   const faltan = [];
   if (!laborId) faltan.push("la labor");
   if (!recintoIds.length) faltan.push("la parcela");
+  if (esTratamiento && !planificar && !soloMaterias && !prods.length) faltan.push("el producto");
+  if (pideFeno && esTratamiento && !fenologia) faltan.push("el estado del cultivo");
   if (modo === "completo" && !horasNum && !planificar) faltan.push("las horas");
 
   return (
@@ -258,8 +275,23 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
               const cambiado = ids.find((i) => !actual.includes(i)) || actual.find((i) => !ids.includes(i));
               if (cambiado) toggleProducto(cambiado);
             }}
-            vacio="Sin productos. Escanea un albarán de compra y aparecerán aquí."
+            vacio="Todavía no tienes productos dados de alta."
           />
+          {!esGestor || !online ? null : !nuevoProducto ? (
+            <button type="button" onClick={() => setNuevoProducto(true)} className="mt-2 text-sm font-bold text-tierra-700 underline">
+              ➕ Añadir un producto que no está en la lista
+            </button>
+          ) : (
+            <NuevoProductoRapido
+              tipo={labor.categoria === "fertilizacion" ? "fertilizante" : labor.categoria === "herbicida" ? "herbicida" : "fitosanitario"}
+              cultivosElegidos={recintos.filter((r) => recintoIds.includes(r.id)).map((r) => r.cultivo_id)}
+              onCancelar={() => setNuevoProducto(false)}
+              onCreado={(pr) => {
+                setNuevoProducto(false);
+                setProds((x) => [...x, { producto_id: pr.id, dosis_ha: pr.dosis_habitual_ha ?? "", unidad_dosis: `${pr.unidad || "kg"}/ha` }]);
+              }}
+            />
+          )}
           {prods.map((p, i) => {
             const pr = productos.find((x) => x.id === p.producto_id);
             return (
@@ -294,6 +326,22 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
             </p>
           )}
           <Input className="mt-3" placeholder={labor.categoria === "fertilizacion" ? "Motivo (ej. abonado de fondo, cobertera…)" : "Motivo / plaga (ej. repilo, prays…)"} value={motivo} onChange={(e) => setMotivo(e.target.value)} />
+          {pideFeno && (
+            <>
+              <p className="mb-1 mt-3 text-sm font-bold text-tierra-700">
+                ¿En qué estado estaba el cultivo?{labor.categoria === "fertilizacion" ? <span className="font-normal"> (opcional)</span> : null}
+              </p>
+              <Fichas
+                opciones={estadosDe(grupoFeno).map(([v, t]) => ({ value: v, label: t }))}
+                valor={fenologia?.bbch || ""}
+                onCambio={(v) => {
+                  const e = estadosDe(grupoFeno).find(([c]) => c === v);
+                  setFenologia(e ? { bbch: e[0], estado: e[1] } : null);
+                }}
+              />
+              {fenologia && <p className="mt-1 text-xs text-stone-500">En el cuaderno: {fenologia.estado} · código BBCH {fenologia.bbch}</p>}
+            </>
+          )}
           <p className="mb-1 mt-3 text-sm font-bold text-tierra-700">¿Cómo se ha aplicado?</p>
           <Fichas
             opciones={(labor.categoria === "fertilizacion" ? METODOS_FERTILIZACION : METODOS_TRATAMIENTO).map(([value, label]) => ({ value, label }))}
@@ -424,6 +472,107 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
         )}
         <Boton grande className="flex-1" disabled={faltan.length > 0 || guardando} onClick={guardar}>
           {guardando ? "Guardando…" : textoGuardar}
+        </Boton>
+      </div>
+    </div>
+  );
+}
+
+// Alta rápida de un producto desde el propio tratamiento (cuando aún no se ha apuntado la compra)
+function NuevoProductoRapido({ tipo, cultivosElegidos, onCreado, onCancelar }) {
+  const { empresaId, cultivos, recargar, notificar } = useApp();
+  const esFito = tipo !== "fertilizante";
+  const codigos = [...new Set(cultivosElegidos.map((id) => cultivos.find((c) => c.id === id)?.codigo_mapa).filter(Boolean))];
+  const [f, setF] = useState({ nombre: "", unidad: esFito ? "l" : "kg", numero_registro: "", materia_activa: "", plazo_seguridad_dias: null, riqueza_n: "", riqueza_p2o5: "", riqueza_k2o: "" });
+  const [guardando, setGuardando] = useState(false);
+  async function elegir(r) {
+    const nuevo = { ...f, numero_registro: r.registro, materia_activa: r.formulado || "", nombre: r.producto };
+    try {
+      const usos = await usosRegistro(r.registro, codigos);
+      const dias = usos.filter((u) => u.relacion !== "inferior").map((u) => u.plazo_dias).filter((x) => x != null);
+      if (dias.length) nuevo.plazo_seguridad_dias = Math.max(...dias);
+    } catch {}
+    setF(nuevo);
+  }
+  const n = (x) => (x === "" || x == null ? null : Number(String(x).replace(",", ".")));
+  async function crear() {
+    setGuardando(true);
+    try {
+      const { data, error } = await supabase
+        .from("productos")
+        .insert({
+          empresa_id: empresaId,
+          nombre: f.nombre.trim(),
+          tipo,
+          unidad: f.unidad,
+          numero_registro: esFito ? f.numero_registro || null : null,
+          materia_activa: esFito ? f.materia_activa || null : null,
+          plazo_seguridad_dias: esFito ? f.plazo_seguridad_dias : null,
+          riqueza_n: esFito ? null : n(f.riqueza_n),
+          riqueza_p2o5: esFito ? null : n(f.riqueza_p2o5),
+          riqueza_k2o: esFito ? null : n(f.riqueza_k2o),
+        })
+        .select("*")
+        .single();
+      if (error?.code === "23505") {
+        // Ya existe un producto con ese nombre: se usa ese
+        const { data: ya } = await supabase.from("productos").select("*").eq("empresa_id", empresaId).ilike("nombre", f.nombre.trim()).maybeSingle();
+        if (ya) {
+          await recargar();
+          notificar(`Ya tenías «${ya.nombre}»: lo he añadido`);
+          return onCreado(ya);
+        }
+      }
+      if (error) throw error;
+      await recargar();
+      notificar(`«${data.nombre}» dado de alta ✓`);
+      onCreado(data);
+    } catch (e) {
+      notificar(e.message, "error");
+    } finally {
+      setGuardando(false);
+    }
+  }
+  return (
+    <div className="mt-3 space-y-2 rounded-2xl border-2 border-tierra-200 bg-white p-3">
+      <p className="font-bold text-tierra-800">Nuevo producto</p>
+      {esFito && <BuscarRegistro onElegir={elegir} codigos={codigos} />}
+      {esFito && f.numero_registro && (
+        <p className="rounded-xl bg-olivo-50 p-2 text-sm text-olivo-900">
+          Nº registro <b>{f.numero_registro}</b>
+          {f.materia_activa ? ` · ${f.materia_activa}` : ""}
+          {f.plazo_seguridad_dias != null ? ` · plazo de seguridad ${f.plazo_seguridad_dias} días` : ""}
+        </p>
+      )}
+      <div className="grid grid-cols-3 gap-2">
+        <Campo etiqueta="Nombre comercial" className="col-span-2">
+          <Input value={f.nombre} onChange={(e) => setF({ ...f, nombre: e.target.value })} />
+        </Campo>
+        <Campo etiqueta="Unidad">
+          <select className={claseInput} value={f.unidad} onChange={(e) => setF({ ...f, unidad: e.target.value })}>
+            {["l", "kg", "ud", "t"].map((u) => (
+              <option key={u}>{u}</option>
+            ))}
+          </select>
+        </Campo>
+        {!esFito &&
+          [
+            ["riqueza_n", "N %"],
+            ["riqueza_p2o5", "P₂O₅ %"],
+            ["riqueza_k2o", "K₂O %"],
+          ].map(([k, t]) => (
+            <Campo key={k} etiqueta={t}>
+              <Input inputMode="decimal" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+            </Campo>
+          ))}
+      </div>
+      <p className="text-xs text-stone-500">Se da de alta sin existencias. Cuando apuntes la compra, el almacén cuadrará solo.</p>
+      <div className="flex gap-2">
+        <Boton variante="secundario" className="flex-1" onClick={onCancelar}>
+          Cancelar
+        </Boton>
+        <Boton className="flex-1" disabled={!f.nombre.trim() || guardando} onClick={crear}>
+          {guardando ? "…" : "Añadir"}
         </Boton>
       </div>
     </div>
