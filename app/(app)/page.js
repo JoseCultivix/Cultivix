@@ -254,10 +254,33 @@ export default function Inicio() {
         <span className="ml-auto text-sm font-semibold text-olivo-600">plagas, abonado, riego…</span>
       </Link>
 
-      {alertas.length > 0 && (
+      {(() => {
+        // "Por hacer": datos que faltan para el cuaderno de campo
+        const sinVar = esGestor ? recintos.filter((r) => r.cultivo_id && !r.variedad).length : 0;
+        const tareasCuaderno = [
+          ...(sinVar ? [{ enlace: "/parcelas?variedades=1", texto: `Indica la variedad de ${sinVar} ${sinVar === 1 ? "recinto" : "recintos"}` }] : []),
+          ...(esGestor ? alertas.filter((a) => a.tipo === "iteaf" && a.prioridad === "baja").map((a) => ({ enlace: a.enlace, texto: a.texto.replace(/^Por hacer: r/, "R") })) : []),
+        ];
+        if (!tareasCuaderno.length) return null;
+        return (
+          <Seccion titulo="Por hacer">
+            <div className="space-y-2">
+              {tareasCuaderno.map((a, i) => (
+                <Link key={i} href={a.enlace} className="flex items-center gap-3 rounded-2xl border-2 border-dashed border-stone-300 bg-white p-3">
+                  <span className="text-xl">📝</span>
+                  <span className="flex-1 text-[15px] font-semibold text-stone-800">{a.texto}</span>
+                  <span className="text-stone-400">›</span>
+                </Link>
+              ))}
+            </div>
+          </Seccion>
+        );
+      })()}
+
+      {alertas.filter((a) => !(a.tipo === "iteaf" && a.prioridad === "baja")).length > 0 && (
         <Seccion titulo="Avisos">
           <div className="space-y-2">
-            {alertas.map((a, i) => (
+            {alertas.filter((a) => !(a.tipo === "iteaf" && a.prioridad === "baja")).map((a, i) => (
               <Link key={i} href={a.enlace || "/"} className="flex items-center gap-3 rounded-2xl bg-white p-3 shadow-sm">
                 <span className="text-xl">{a.prioridad === "alta" ? "🔴" : a.prioridad === "media" ? "🟠" : "🟡"}</span>
                 <span className="flex-1 text-[15px] font-semibold text-stone-800">{a.texto}</span>

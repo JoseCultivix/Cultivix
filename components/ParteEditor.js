@@ -5,6 +5,7 @@ import { Boton, Campo, Fichas, Input, claseInput } from "./ui";
 import { euros, hoyISO, nombreRecinto, num } from "@/lib/formato";
 import ComprobacionFito from "./ComprobacionFito";
 import MateriasRecomendadas from "./MateriasRecomendadas";
+import { supabase } from "@/lib/supabase";
 
 const SISTEMAS_RIEGO = [["goteo", "Goteo"], ["aspersion", "Aspersión"], ["microaspersion", "Microaspersión"], ["gravedad", "A manta / gravedad"], ["pivot", "Pívot"], ["otro", "Otro"]];
 
@@ -64,6 +65,22 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
 
   const labor = labores.find((l) => l.id === laborId);
   const esAplicacion = labor && CATEGORIAS_APLICACION.includes(labor.categoria);
+
+  // ITEAF: avisa si un equipo de tratamiento elegido no tiene la inspección en vigor
+  const [avisosIteaf, setAvisosIteaf] = useState([]);
+  const equiposIteaf = useMemo(
+    () => [...maquinaria.filter((m) => maqIds.includes(m.id) && m.requiere_iteaf), ...aperos.filter((a) => aperoIds.includes(a.id) && a.requiere_iteaf)].map((e) => e.id),
+    [maqIds, aperoIds, maquinaria, aperos]
+  );
+  useEffect(() => {
+    if (planificar || !esAplicacion || labor?.categoria === "fertilizacion" || !equiposIteaf.length || !online) return setAvisosIteaf([]);
+    const lista = equiposIteaf.join(",");
+    supabase
+      .from("v_iteaf_equipos")
+      .select("nombre, estado, valida_hasta")
+      .or(`maquinaria_id.in.(${lista}),apero_id.in.(${lista})`)
+      .then(({ data }) => setAvisosIteaf((data || []).filter((x) => ["sin_registrar", "caducada", "desfavorable"].includes(x.estado))));
+  }, [equiposIteaf.join(","), esAplicacion, labor?.categoria, planificar, online]); // eslint-disable-line
 
   function elegirLabor(id) {
     setLaborId(id);
@@ -387,6 +404,16 @@ export default function ParteEditor({ inicial = {}, modo = "completo", onGuardar
         </p>
       )}
 
+      {avisosIteaf.map((a) => (
+        <p key={a.nombre} className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+          ⚠️ {a.nombre}:{" "}
+          {a.estado === "sin_registrar"
+            ? "no tiene registrada la inspección ITEAF. Regístrala en Maquinaria."
+            : a.estado === "desfavorable"
+              ? "su última ITEAF fue desfavorable. No debería usarse para tratar hasta pasar la reinspección."
+              : `la ITEAF caducó el ${new Date(a.valida_hasta + "T12:00:00").toLocaleDateString("es-ES")}. Un equipo sin inspección en vigor puede suponer una sanción.`}
+        </p>
+      ))}
       {faltan.length > 0 && <p className="text-sm font-semibold text-tierra-700">Falta: {faltan.join(", ")}</p>}
 
       <div className="sticky bottom-20 flex gap-3 bg-arena/90 py-2 backdrop-blur">

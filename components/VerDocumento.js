@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { abrirEntradaHoja, cerrarEntradaHoja } from "@/lib/navegacion";
 
 /** Botón que abre a pantalla completa la foto o el PDF archivado de un documento (ticket, albarán…). */
-export default function VerDocumento({ documentoId, texto = "👁️ Ver ticket", className = "" }) {
+export default function VerDocumento({ documentoId, ruta, texto = "👁️ Ver ticket", className = "" }) {
   const [abierto, setAbierto] = useState(false);
   const [doc, setDoc] = useState(null); // { url, pdf, nombre } | { error }
 
@@ -13,14 +13,16 @@ export default function VerDocumento({ documentoId, texto = "👁️ Ver ticket"
     e?.stopPropagation();
     setAbierto(true);
     setDoc(null);
-    const { data, error } = await supabase.from("documentos").select("archivo_path, mime_type, nombre").eq("id", documentoId).maybeSingle();
+    const { data, error } = ruta
+      ? { data: { archivo_path: ruta, mime_type: ruta.endsWith(".pdf") ? "application/pdf" : "", nombre: ruta.split("/").pop() }, error: null }
+      : await supabase.from("documentos").select("archivo_path, mime_type, nombre").eq("id", documentoId).maybeSingle();
     if (error || !data?.archivo_path) return setDoc({ error: "No se encuentra el archivo." });
     const { data: s, error: e2 } = await supabase.storage.from("documentos").createSignedUrl(data.archivo_path, 3600);
     if (e2 || !s?.signedUrl) return setDoc({ error: "No se ha podido abrir el archivo. ¿Tienes conexión?" });
     setDoc({ url: s.signedUrl, pdf: (data.mime_type || "").includes("pdf") || data.archivo_path.endsWith(".pdf"), nombre: data.nombre });
   }
 
-  if (!documentoId) return null;
+  if (!documentoId && !ruta) return null;
   return (
     <>
       <button type="button" onClick={abrir} className={`inline-flex min-h-11 items-center justify-center gap-1 rounded-2xl border-2 border-olivo-200 bg-white px-4 font-bold text-olivo-800 ${className}`}>

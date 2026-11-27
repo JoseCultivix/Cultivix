@@ -29,6 +29,8 @@ function Parcelas() {
   const [hojaSigpac, setHojaSigpac] = useState(q.get("bienvenida") === "1");
   const [hojaManual, setHojaManual] = useState(false);
   const [editar, setEditar] = useState(null);
+  const [hojaVariedades, setHojaVariedades] = useState(q.get("variedades") === "1");
+  const sinVariedad = recintos.filter((r) => r.cultivo_id && !r.variedad).length;
 
   async function cargar() {
     const [f, p] = await Promise.all([
@@ -68,6 +70,11 @@ function Parcelas() {
         <p className="mb-4 rounded-2xl bg-olivo-100 p-4 text-[15px] text-olivo-900">
           🎉 ¡Explotación creada! Añade ahora tus parcelas. La forma más rápida: ve a la parcela y pulsa <b>«Estoy en la parcela»</b>, o escribe la referencia SIGPAC de tu PAC.
         </p>
+      )}
+      {esGestor && sinVariedad > 0 && (
+        <button type="button" onClick={() => setHojaVariedades(true)} className="mb-3 w-full rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3 text-left font-bold text-amber-900">
+          🌱 {sinVariedad} {sinVariedad === 1 ? "recinto no tiene" : "recintos no tienen"} la variedad indicada. Complétalas ›
+        </button>
       )}
       {parcelas.length === 0 ? (
         <Vacio icono="🗺️" titulo="Sin parcelas todavía" texto="Impórtalas de SIGPAC: superficie, uso y linderos se rellenan solos.">
@@ -131,6 +138,16 @@ function Parcelas() {
             trasGuardar(m);
           }}
         />
+      </Hoja>
+      <Hoja abierta={hojaVariedades} onCerrar={() => setHojaVariedades(false)} titulo="Variedad de cada parcela">
+        {hojaVariedades && (
+          <Variedades
+            onHecho={(m) => {
+              setHojaVariedades(false);
+              trasGuardar(m);
+            }}
+          />
+        )}
       </Hoja>
       <Hoja abierta={!!editar} onCerrar={() => setEditar(null)} titulo={editar?.nombre}>
         {editar && (
@@ -767,6 +784,88 @@ function EditarParcela({ parcela, fincas, onHecho }) {
         textoBaja="Parcela dada de baja (se conserva su histórico)"
         onHecho={onHecho}
       />
+    </div>
+  );
+}
+
+// Completar la variedad de todos los recintos de una vez (la pide el cuaderno de campo)
+function Variedades({ onHecho }) {
+  const { recintos, campanas, notificar } = useApp();
+  const conCultivo = recintos.filter((r) => r.cultivo_id);
+  const [val, setVal] = useState(Object.fromEntries(conCultivo.map((r) => [r.id, r.variedad || ""])));
+  const [soloFaltan, setSoloFaltan] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+  const activas = campanas.filter((c) => c.activa).map((c) => c.id);
+  const lista = conCultivo.filter((r) => !soloFaltan || !r.variedad);
+  const porCultivo = {};
+  for (const r of lista) (porCultivo[r.cultivo] = porCultivo[r.cultivo] || []).push(r);
+  // Variedades ya escritas de cada cultivo, para elegirlas sin teclear
+  const usadas = (cultivoId) => [...new Set(conCultivo.filter((r) => r.cultivo_id === cultivoId).map((r) => (val[r.id] || "").trim()).filter(Boolean))];
+
+  function aTodas(cultivo, v) {
+    setVal((x) => ({ ...x, ...Object.fromEntries((porCultivo[cultivo] || []).map((r) => [r.id, v])) }));
+  }
+  async function guardar() {
+    setGuardando(true);
+    try {
+      let n = 0;
+      for (const r of conCultivo) {
+        const v = (val[r.id] || "").trim() || null;
+        if (v === (r.variedad || null)) continue;
+        let qy = supabase.from("recinto_cultivos").update({ variedad: v }).eq("recinto_id", r.id).eq("cultivo_id", r.cultivo_id);
+        if (activas.length) qy = qy.in("campana_id", activas);
+        const { error } = await qy;
+        if (error) throw error;
+        n++;
+      }
+      onHecho(n ? `Variedad guardada en ${n} recinto(s) ✓` : "Sin cambios");
+    } catch (e) {
+      notificar(e.message, "error");
+    } finally {
+      setGuardando(false);
+    }
+  }
+  return (
+    <div className="space-y-4">
+      <p className="text-[15px] text-stone-700">El cuaderno de campo pide la variedad del cultivo de cada parcela. Escríbela una vez y se usará en todos los tratamientos.</p>
+      <label className="flex items-center gap-2 text-sm font-semibold">
+        <input type="checkbox" className="h-5 w-5 accent-olivo-700" checked={soloFaltan} onChange={(e) => setSoloFaltan(e.target.checked)} />
+        Ver solo las que faltan
+      </label>
+      {!lista.length && <p className="rounded-xl bg-olivo-50 p-3 text-olivo-900">✅ Todas las parcelas con cultivo tienen variedad.</p>}
+      {Object.entries(porCultivo).map(([cultivo, rs]) => {
+        const sug = usadas(rs[0].cultivo_id);
+        return (
+          <div key={cultivo} className="space-y-2">
+            <div className="flex items-center justify-between">
+              <p className="font-extrabold text-olivo-900">{cultivo}</p>
+              {rs.length > 1 && (
+                <button type="button" className="text-sm font-bold text-olivo-700" onClick={() => { const v = prompt(`Variedad para las ${rs.length} parcelas de ${cultivo}`); if (v) aTodas(cultivo, v.trim()); }}>
+                  Misma variedad para todas
+                </button>
+              )}
+            </div>
+            <datalist id={"var-" + rs[0].cultivo_id}>
+              {sug.map((v) => (
+                <option key={v} value={v} />
+              ))}
+            </datalist>
+            {rs.map((r) => (
+              <div key={r.id} className="flex items-center gap-2 rounded-xl bg-white p-2 shadow-sm">
+                <span className="min-w-0 flex-1 text-[15px]">
+                  <b>{r.parcela_nombre}</b>
+                  {r.n_en_parcela > 1 && r.recinto_sigpac ? <span className="text-stone-500"> · rec. {r.recinto_sigpac}</span> : null}
+                  <span className="block text-xs text-stone-500">{num(r.superficie_sigpac_ha)} ha</span>
+                </span>
+                <Input className="!w-40" list={"var-" + r.cultivo_id} placeholder="Variedad" value={val[r.id]} onChange={(e) => setVal({ ...val, [r.id]: e.target.value })} />
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      <Boton grande className="w-full sticky bottom-2" disabled={guardando} onClick={guardar}>
+        {guardando ? "Guardando…" : "Guardar variedades"}
+      </Boton>
     </div>
   );
 }
