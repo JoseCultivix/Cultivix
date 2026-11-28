@@ -82,7 +82,17 @@ export async function POST(req) {
         max_tokens: 1500,
         system: "Lees tickets de entrega de cosecha de agricultores españoles (básculas de almazaras, cooperativas, compradores). Extrae los datos con precisión. Si un dato no aparece, déjalo vacío. No inventes cifras.",
         herramienta: HERRAMIENTA_COSECHA,
-        messages: [{ role: "user", content: [{ type: "image", source: { type: "base64", media_type: media_type || "image/jpeg", data: base64 } }, { type: "text", text: "Extrae los datos de este ticket." }] }],
+        messages: [
+          {
+            role: "user",
+            content: [
+              media_type === "application/pdf"
+                ? { type: "document", source: { type: "base64", media_type: "application/pdf", data: base64 } }
+                : { type: "image", source: { type: "base64", media_type: media_type || "image/jpeg", data: base64 } },
+              { type: "text", text: "Extrae los datos de este ticket." },
+            ],
+          },
+        ],
       });
       const out = datos || {};
       await supabase.from("acciones_ia").insert({ empresa_id, usuario_id: user.id, canal: "documento", entrada: "ticket cosecha", propuesta: out, estado: "propuesta", modelo: MODELO });

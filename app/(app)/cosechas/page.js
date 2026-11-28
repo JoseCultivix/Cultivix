@@ -296,6 +296,7 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
   const [guardando, setGuardando] = useState(false);
   const [leyendo, setLeyendo] = useState(false);
   const camara = useRef(null);
+  const archivo = useRef(null);
   const set = (k, v) => setF((x) => ({ ...x, [k]: v }));
 
   const cultivo = cultivos.find((c) => c.id === f.cultivo_id);
@@ -321,7 +322,10 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
     const file = ev.target.files?.[0];
     ev.target.value = "";
     if (!file) return;
-    const { blob, tipo } = await comprimirImagen(file, 2000, 0.85);
+    const esPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    if (esPdf && file.size > 3.5 * 1024 * 1024) return notificar("El PDF es demasiado grande (máx. 3,5 MB). Haz una foto o una captura del ticket.", "error");
+    if (!esPdf && !file.type.startsWith("image/")) return notificar("Elige una foto o un PDF del ticket.", "error");
+    const { blob, tipo } = esPdf ? { blob: file, tipo: "application/pdf" } : await comprimirImagen(file, 2000, 0.85);
     if (!navigator.onLine) return guardarSinCobertura(blob, tipo, file.name);
     leerTicket(blob, tipo, file.name, null);
   }
@@ -413,12 +417,20 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
   return (
     <div className="space-y-4">
       <input ref={camara} type="file" accept="image/*" capture="environment" className="hidden" onChange={fotoTicket} />
-      <div className="flex gap-2">
-        <Boton variante="secundario" className="flex-1" disabled={leyendo} onClick={() => camara.current?.click()}>
-          {leyendo ? "Leyendo ticket…" : f.documento_id ? "📷 Repetir foto" : "📷 Foto del ticket"}
-        </Boton>
-        {f.documento_id && !leyendo && <VerDocumento documentoId={f.documento_id} texto="👁️ Ver ticket" className="flex-1" />}
-      </div>
+      <input ref={archivo} type="file" accept="image/*,application/pdf" className="hidden" onChange={fotoTicket} />
+      {leyendo ? (
+        <p className="rounded-2xl bg-stone-100 py-3 text-center font-bold text-stone-600">Leyendo ticket…</p>
+      ) : (
+        <div className="grid grid-cols-2 gap-2">
+          <Boton variante="secundario" onClick={() => camara.current?.click()}>
+            📷 {f.documento_id ? "Repetir foto" : "Foto del ticket"}
+          </Boton>
+          <Boton variante="secundario" onClick={() => archivo.current?.click()}>
+            📎 {f.documento_id ? "Cambiar" : "Galería o PDF"}
+          </Boton>
+          {f.documento_id && <VerDocumento documentoId={f.documento_id} texto="👁️ Ver ticket" className="col-span-2" />}
+        </div>
+      )}
       {bandeja && (
         <p className="rounded-xl bg-amber-50 p-2 text-sm text-amber-900">
           📥 Ticket fotografiado sin cobertura el {new Date(bandeja.creado).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}.{" "}
