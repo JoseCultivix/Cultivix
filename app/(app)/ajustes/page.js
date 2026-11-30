@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { comprobarSinUso, eliminarRegistro } from "@/lib/eliminar";
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
@@ -166,7 +167,7 @@ export default function Ajustes() {
       )}
 
       {esGestor && (
-        <Seccion titulo="Trabajadores" accion={<button type="button" className="text-sm font-bold text-olivo-700" onClick={() => setHoja({ tipo: "trabajador" })}>+ Añadir</button>}>
+        <Seccion titulo="Trabajadores" accion={<Link href="/personal?tab=trabajadores" className="text-sm font-bold text-olivo-700">Gestionar en Personal ›</Link>}>
           <div className="space-y-2">
             {trabajadores.map((t) => (
               <button key={t.id} type="button" onClick={() => setHoja({ tipo: "trabajador", item: t })} className="flex w-full justify-between rounded-2xl bg-white p-3 text-left shadow-sm">

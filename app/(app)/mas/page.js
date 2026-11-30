@@ -14,6 +14,7 @@ export default function Mas() {
     ["/partes", "📋", esGestor ? "Partes de trabajo" : "Mis partes", true],
     ["/cosechas", "🧺", "Cosechas", true],
     ["/parcelas", "🗺️", "Parcelas y SIGPAC", true],
+    ["/personal", "👷", esGestor ? "Personal y jornadas" : "Mis jornadas", true],
     ["/maquinaria", "🚜", "Maquinaria y aperos", true],
     ["/productos", "🧴", "Productos y stock", true],
     ["/tecnico", "🧑‍🌾", "Mis explotaciones", empresas?.length > 1 || rol === "tecnico"],
