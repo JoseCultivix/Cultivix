@@ -16,7 +16,7 @@ export const TIPOS_TRABAJADOR = {
   ett: "ETT / empresa de servicios",
   propietario: "Titular",
 };
-export const MODALIDADES = { hora: "Por hora", jornada: "Por jornada (peonada)", destajo: "A destajo" };
+export const MODALIDADES = { nomina: "Nómina (sueldo al mes)", hora: "Por hora", jornada: "Por jornada (peonada)", destajo: "A destajo" };
 export const nombreT = (t) => `${t.nombre}${t.apellidos ? " " + t.apellidos : ""}`;
 const n = (x) => (x === "" || x == null ? null : Number(String(x).replace(",", ".")));
 const fechaLarga = (f) => (f ? new Date(f + "T12:00:00").toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "");
@@ -55,7 +55,7 @@ export function ListaTrabajadores({ trabajadores, onAbrir, onNuevo }) {
               <span className="min-w-0">
                 <span className="block truncate text-[17px] font-extrabold text-olivo-900">{nombreT(t)}</span>
                 <span className="block text-sm text-stone-600">
-                  {[TIPOS_TRABAJADOR[t.tipo_trabajador], t.categoria, t.modalidad_pago === "jornada" && t.precio_jornada ? `${euros(t.precio_jornada)}/jornada` : t.coste_hora ? `${euros(t.coste_hora)}/h` : null].filter(Boolean).join(" · ")}
+                  {[TIPOS_TRABAJADOR[t.tipo_trabajador], t.categoria, t.modalidad_pago === "nomina" ? `Nómina${t.coste_mensual ? ` ${euros(t.coste_mensual)}/mes` : ""}` : t.modalidad_pago === "jornada" && t.precio_jornada ? `${euros(t.precio_jornada)}/jornada` : t.coste_hora ? `${euros(t.coste_hora)}/h` : null].filter(Boolean).join(" · ")}
                 </span>
                 <span className="block text-xs text-stone-500">{deAltaHoy(t) ? `De alta desde el ${fechaLarga(t.fecha_alta)}` : t.fecha_baja ? `Baja el ${fechaLarga(t.fecha_baja)}` : ""}</span>
               </span>
@@ -71,11 +71,12 @@ export function ListaTrabajadores({ trabajadores, onAbrir, onNuevo }) {
 export function FichaTrabajador({ item, onHecho }) {
   const { empresaId, notificar } = useApp();
   const [f, setF] = useState(
-    item || { nombre: "", apellidos: "", dni: "", nss: "", telefono: "", categoria: "", tipo_trabajador: "eventual", modalidad_pago: "jornada", coste_hora: "", precio_jornada: "", horas_jornada: 6.5, numero_ropo: "", tipo_carne: "", fecha_caducidad_carne: "", observaciones: "", fecha_alta: hoyISO() }
+    item || { nombre: "", apellidos: "", dni: "", nss: "", telefono: "", categoria: "", tipo_trabajador: "eventual", modalidad_pago: "jornada", coste_hora: "", precio_jornada: "", horas_jornada: 6.5, coste_mensual: "", horas_mes: 150, numero_ropo: "", tipo_carne: "", fecha_caducidad_carne: "", observaciones: "", fecha_alta: hoyISO() }
   );
   const [guardando, setGuardando] = useState(false);
   const c = (k) => ({ value: f[k] ?? "", onChange: (e) => setF({ ...f, [k]: e.target.value }) });
   const costeHoraJornada = f.modalidad_pago === "jornada" && n(f.precio_jornada) && n(f.horas_jornada) ? n(f.precio_jornada) / n(f.horas_jornada) : null;
+  const costeHoraNomina = f.modalidad_pago === "nomina" && n(f.coste_mensual) && n(f.horas_mes) ? n(f.coste_mensual) / n(f.horas_mes) : null;
 
   async function guardar() {
     setGuardando(true);
@@ -90,7 +91,14 @@ export function FichaTrabajador({ item, onHecho }) {
         categoria: f.categoria?.trim() || null,
         tipo_trabajador: f.tipo_trabajador,
         modalidad_pago: f.modalidad_pago,
-        coste_hora: f.modalidad_pago === "jornada" && costeHoraJornada ? Math.round(costeHoraJornada * 100) / 100 : n(f.coste_hora) || 0,
+        coste_hora:
+          f.modalidad_pago === "jornada" && costeHoraJornada
+            ? Math.round(costeHoraJornada * 100) / 100
+            : f.modalidad_pago === "nomina" && costeHoraNomina
+              ? Math.round(costeHoraNomina * 100) / 100
+              : n(f.coste_hora) || 0,
+        coste_mensual: n(f.coste_mensual),
+        horas_mes: n(f.horas_mes) || 150,
         precio_jornada: n(f.precio_jornada),
         horas_jornada: n(f.horas_jornada) || 6.5,
         numero_ropo: f.numero_ropo?.trim() || null,
@@ -156,7 +164,21 @@ export function FichaTrabajador({ item, onHecho }) {
       <div className="space-y-3 rounded-2xl bg-olivo-50 p-3">
         <p className="text-sm font-bold text-olivo-900">¿Cómo se le paga?</p>
         <Fichas opciones={Object.entries(MODALIDADES).map(([value, label]) => ({ value, label }))} valor={f.modalidad_pago} onCambio={(v) => setF({ ...f, modalidad_pago: v || "hora" })} />
-        {f.modalidad_pago === "jornada" ? (
+        {f.modalidad_pago === "nomina" ? (
+          <div className="grid grid-cols-2 gap-2">
+            <Campo etiqueta="Coste al mes (€)" ayuda="Nómina bruta + Seg. Social de empresa, con las pagas extra prorrateadas (te lo da la gestoría)">
+              <Input {...c("coste_mensual")} inputMode="decimal" />
+            </Campo>
+            <Campo etiqueta="Horas al mes" ayuda="Las de su contrato; unas 150 con 1.800 h al año">
+              <Input {...c("horas_mes")} inputMode="decimal" />
+            </Campo>
+            {costeHoraNomina && (
+              <p className="col-span-2 text-sm text-olivo-900">
+                Equivale a {euros(costeHoraNomina)}/hora. La nómina la sigue haciendo la gestoría: aquí solo sirve para repartir su coste entre las parcelas según los trabajos de cada día.
+              </p>
+            )}
+          </div>
+        ) : f.modalidad_pago === "jornada" ? (
           <div className="grid grid-cols-2 gap-2">
             <Campo etiqueta="Coste de la jornada (€)" ayuda="Salario + Seg. Social">
               <Input {...c("precio_jornada")} inputMode="decimal" />

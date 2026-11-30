@@ -5,7 +5,7 @@ import { supabase } from "@/lib/supabase";
 import { useApp } from "@/components/AppProvider";
 import { Boton, Campo, Input, Tarjeta } from "@/components/ui";
 import { euros, hoyISO, num } from "@/lib/formato";
-import { TIPOS_TRABAJADOR } from "./Equipo";
+import { MODALIDADES, TIPOS_TRABAJADOR } from "./Equipo";
 
 const mesActual = () => hoyISO().slice(0, 7);
 const finDeMes = (m) => {
@@ -44,7 +44,7 @@ export default function ResumenPersonal({ onAbrirDia }) {
   const porTrabajador = useMemo(() => {
     const m = new Map();
     for (const f of filas || []) {
-      const x = m.get(f.trabajador_id) || { id: f.trabajador_id, nombre: f.trabajador, dni: f.dni, nss: f.nss, tipo: f.tipo_trabajador, dias: 0, horas: 0, coste: 0, filas: [] };
+      const x = m.get(f.trabajador_id) || { id: f.trabajador_id, nombre: f.trabajador, dni: f.dni, nss: f.nss, tipo: f.tipo_trabajador, pago: f.modalidad_pago, dias: 0, horas: 0, coste: 0, filas: [] };
       x.dias += +f.horas > 0 ? 1 : 0;
       x.horas += +f.horas || 0;
       x.coste += +f.coste || 0;
@@ -101,11 +101,12 @@ export default function ResumenPersonal({ onAbrirDia }) {
       ws.views = [{ state: "frozen", ySplit: 4 }];
     };
     const r = wb.addWorksheet("Resumen");
-    cab(r, "Resumen de personal para la gestoría", [["Trabajador", 28], ["DNI/NIE", 13], ["Nº Seg. Social", 16], ["Contrato", 20], ["Días trabajados", 10], ["Horas", 10], ["Importe (€)", 12], [`Peonadas ${mes.slice(0, 4)}`, 12]]);
-    for (const t of porTrabajador) r.addRow([t.nombre, t.dni || "", t.nss || "", TIPOS_TRABAJADOR[t.tipo] || t.tipo, t.dias, Math.round(t.horas * 100) / 100, Math.round(t.coste * 100) / 100, peonadas[t.id] || 0]);
-    r.addRow(["TOTAL", "", "", "", tot.dias, Math.round(tot.horas * 100) / 100, Math.round(tot.coste * 100) / 100]).font = { bold: true };
+    cab(r, "Resumen de personal para la gestoría", [["Trabajador", 28], ["DNI/NIE", 13], ["Nº Seg. Social", 16], ["Contrato", 20], ["Forma de pago", 16], ["Días trabajados", 10], ["Horas", 10], ["Importe (€)", 12], [`Peonadas ${mes.slice(0, 4)}`, 12]]);
+    for (const t of porTrabajador)
+      r.addRow([t.nombre, t.dni || "", t.nss || "", TIPOS_TRABAJADOR[t.tipo] || t.tipo, MODALIDADES[t.pago] || "", t.dias, Math.round(t.horas * 100) / 100, t.pago === "nomina" ? "Nómina" : Math.round(t.coste * 100) / 100, peonadas[t.id] || 0]);
+    r.addRow(["TOTAL", "", "", "", "", tot.dias, Math.round(tot.horas * 100) / 100, Math.round(tot.coste * 100) / 100]).font = { bold: true };
     const d = wb.addWorksheet("Detalle por día");
-    cab(d, "Detalle de jornadas", [["Fecha", 12], ["Trabajador", 26], ["DNI/NIE", 13], ["Entrada", 9], ["Salida", 9], ["Descanso (min)", 10], ["Horas", 8], ["Labor", 22], ["Finca", 16], ["Parcelas", 26], ["Cuadrilla", 16], ["Importe (€)", 11]]);
+    cab(d, "Detalle de jornadas", [["Fecha", 12], ["Trabajador", 26], ["DNI/NIE", 13], ["Entrada", 9], ["Salida", 9], ["Descanso (min)", 10], ["Horas", 8], ["Labor", 22], ["Finca", 16], ["Parcelas", 26], ["Cuadrilla", 16], ["Coste (€)", 11]]);
     for (const f of filas || []) d.addRow([new Date(f.fecha + "T12:00:00"), f.trabajador, f.dni || "", hhmm(f.entrada), hhmm(f.salida), f.pausa_min || 0, +f.horas, f.labor || "", f.fincas || "", f.parcelas || "", f.cuadrilla || "", +f.coste || 0]);
     d.getColumn(1).numFmt = "dd/mm/yyyy";
     descargar(wb, `personal-${mes}.xlsx`);
@@ -202,7 +203,10 @@ export default function ResumenPersonal({ onAbrirDia }) {
                     {t.dias} {t.dias === 1 ? "día" : "días"} · {num(t.horas, 1)} h{peonadas[t.id] ? ` · ${peonadas[t.id]} ${peonadas[t.id] === 1 ? "peonada" : "peonadas"} en ${mes.slice(0, 4)}` : ""}
                   </span>
                 </span>
-                <b className="text-olivo-900">{euros(t.coste)}</b>
+                <span className="text-right">
+                  <b className="block text-olivo-900">{euros(t.coste)}</b>
+                  {t.pago === "nomina" && <span className="block text-xs text-stone-500">coste repartido · nómina</span>}
+                </span>
               </div>
             </button>
             {abierto === t.id && (
