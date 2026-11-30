@@ -2,10 +2,10 @@
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
 import { useApp } from "@/components/AppProvider";
-import CompraLinea, { imputacionValida } from "@/components/CompraLinea";
+import CompraLinea, { Imputacion, imputacionValida } from "@/components/CompraLinea";
 import VerDocumento from "@/components/VerDocumento";
 import { Boton, BotonEliminar, Campo, Cargando, Input } from "@/components/ui";
-import { TIPOS_DOCUMENTO, desdeFilas, esAlmacen } from "@/lib/compras";
+import { TIPOS_DOCUMENTO, categoria as catDe, desdeFilas, esAlmacen } from "@/lib/compras";
 import { eliminarRegistro } from "@/lib/eliminar";
 import { euros } from "@/lib/formato";
 
@@ -152,6 +152,19 @@ export default function FormCompra({ compraId, inicial, documentoId, onHecho, te
         )}
       </div>
 
+      {activas.filter((l) => !esAlmacen(l.categoria)).length >= 2 && (
+        <TodoAlMismoSitio
+          lineas={activas.filter((l) => !esAlmacen(l.categoria))}
+          mantenimientos={mantenimientos}
+          onAplicar={(patch, soloReparacion) =>
+            setDoc((d) => ({
+              ...d,
+              lineas: d.lineas.map((l) => (l.ignorar || esAlmacen(l.categoria) || (soloReparacion && !CAT_REPARACION.includes(l.categoria)) ? l : { ...l, ...patch })),
+            }))
+          }
+        />
+      )}
+
       <h2 className="pt-1 text-sm font-bold uppercase tracking-wide text-stone-500">Líneas ({activas.length})</h2>
       {doc.lineas.map((l, i) => (
         <CompraLinea
@@ -183,6 +196,73 @@ export default function FormCompra({ compraId, inicial, documentoId, onHecho, te
           onHecho={onHecho}
         />
       )}
+    </div>
+  );
+}
+
+const CAT_REPARACION = ["gasoil", "repuesto", "reparacion", "material", "servicio", "otro"];
+
+// Un solo paso para mandar todas las líneas de gasto al mismo sitio (p. ej. varios repuestos de una misma avería)
+function TodoAlMismoSitio({ lineas, mantenimientos, onAplicar }) {
+  const { maquinaria, aperos, notificar } = useApp();
+  const [abierto, setAbierto] = useState(false);
+  const [imps, setImps] = useState([]);
+  const [mantId, setMantId] = useState("");
+  const nombreEquipo = (m) => (m.maquinaria_id ? maquinaria.find((x) => x.id === m.maquinaria_id)?.nombre : aperos.find((x) => x.id === m.apero_id)?.nombre) || "Equipo";
+  const destinos = lineas.map((l) => catDe(l.categoria)?.destino);
+  const destino = destinos.sort((a, b) => destinos.filter((x) => x === b).length - destinos.filter((x) => x === a).length)[0];
+  const deReparacion = lineas.filter((l) => CAT_REPARACION.includes(l.categoria)).length;
+
+  if (!abierto)
+    return (
+      <button type="button" onClick={() => setAbierto(true)} className="w-full rounded-2xl border-2 border-olivo-300 bg-olivo-50 px-4 py-3 text-left font-bold text-olivo-900">
+        🎯 ¿Todo va al mismo sitio? Imputa las {lineas.length} líneas de gasto de una vez ›
+      </button>
+    );
+  return (
+    <div className="space-y-3 rounded-2xl border-2 border-olivo-300 bg-olivo-50 p-3">
+      <div className="flex items-center justify-between">
+        <p className="font-extrabold text-olivo-900">🎯 Todas las líneas de gasto a la vez</p>
+        <button type="button" className="text-sm font-bold text-stone-500" onClick={() => setAbierto(false)}>
+          Cerrar
+        </button>
+      </div>
+      {mantenimientos.length > 0 && deReparacion > 0 && (
+        <Campo etiqueta="¿Son de una misma avería o reparación?">
+          <select className="w-full rounded-2xl border-2 border-stone-200 bg-white px-3 py-3 text-[17px]" value={mantId} onChange={(e) => setMantId(e.target.value)}>
+            <option value="">No</option>
+            {mantenimientos.map((m) => (
+              <option key={m.id} value={m.id}>
+                {nombreEquipo(m)} · {m.descripcion || m.tipo} · {m.fecha?.split("-").reverse().slice(0, 2).join("/")}
+                {m.estado === "pendiente" ? " (sin reparar)" : ""}
+              </option>
+            ))}
+          </select>
+        </Campo>
+      )}
+      {mantId ? (
+        <p className="text-sm text-olivo-900">Las líneas de repuestos, reparación y materiales se enlazarán a esa reparación y su gasto irá a esa máquina.</p>
+      ) : (
+        <Imputacion valor={imps} onCambio={setImps} destino={destino} />
+      )}
+      <Boton
+        className="w-full"
+        disabled={!mantId && !imps.length}
+        onClick={() => {
+          if (mantId) {
+            const m = mantenimientos.find((x) => x.id === mantId);
+            onAplicar({ mantenimiento_id: m.id, imputaciones: [{ tipo: m.maquinaria_id ? "maquinaria" : "apero", id: m.maquinaria_id || m.apero_id, porcentaje: "" }] }, true);
+            notificar(`${deReparacion} línea(s) enlazadas a la reparación ✓`);
+          } else {
+            if (!imputacionValida(imps)) return notificar("Los porcentajes tienen que sumar 100 %", "error");
+            onAplicar({ imputaciones: imps.map((i) => ({ ...i })), mantenimiento_id: null }, false);
+            notificar(`Aplicado a ${lineas.length} líneas ✓ (puedes cambiar alguna suelta abajo)`);
+          }
+          setAbierto(false);
+        }}
+      >
+        Aplicar a {mantId ? `${deReparacion} línea(s) de la reparación` : `las ${lineas.length} líneas`}
+      </Boton>
     </div>
   );
 }
