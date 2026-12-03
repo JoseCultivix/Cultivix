@@ -56,7 +56,7 @@ function Cosechas() {
       ids
         ? supabase
             .from("entregas_cosecha")
-            .select("*, cultivos(nombre), destinos_cosecha(nombre), entregas_cosecha_recintos(recinto_id)")
+            .select("*, cultivos(nombre), destinos_cosecha(nombre), entregas_cosecha_recintos(recinto_id, kilos)")
             .eq("empresa_id", empresaId)
             .in("campana_id", ids.split(","))
             .order("fecha", { ascending: false })
@@ -111,9 +111,36 @@ function Cosechas() {
       }
       const dn = e.destinos_cosecha?.nombre || "Sin destino";
       c.destinos[dn] = (c.destinos[dn] || 0) + kg;
+      // Reparto por finca y parcela: kilos indicados por recinto o, si no, en proporción a la superficie
+      c.fincas = c.fincas || {};
+      const rs = (e.entregas_cosecha_recintos || []).map((x) => ({ ...x, r: recintos.find((r) => r.id === x.recinto_id) })).filter((x) => x.r);
+      const conKilos = rs.filter((x) => x.kilos != null).reduce((s2, x) => s2 + +x.kilos, 0);
+      const resto = Math.max(0, kg - conKilos);
+      const supSin = rs.filter((x) => x.kilos == null).reduce((s2, x) => s2 + (+x.r.superficie_sigpac_ha || 0), 0);
+      const nSin = rs.filter((x) => x.kilos == null).length;
+      if (!rs.length) {
+        const f = (c.fincas["—"] = c.fincas["—"] || { nombre: "Sin parcela indicada", kilos: 0, parcelas: {} });
+        f.kilos += kg;
+      }
+      for (const x of rs) {
+        const kx = x.kilos != null ? +x.kilos : supSin > 0 ? (resto * (+x.r.superficie_sigpac_ha || 0)) / supSin : resto / nSin;
+        const fn = x.r.finca_nombre || "Sin finca";
+        const f = (c.fincas[fn] = c.fincas[fn] || { nombre: fn, kilos: 0, parcelas: {} });
+        f.kilos += kx;
+        const pn = x.r.parcela_nombre || "Parcela";
+        f.parcelas[pn] = (f.parcelas[pn] || 0) + kx;
+      }
     }
     // Superficie de cada cultivo para kg/ha
     for (const [k, c] of Object.entries(porCultivo)) c.ha = recintos.filter((r) => r.cultivo_id === k).reduce((s, r) => s + (+r.superficie_sigpac_ha || 0), 0);
+    // Superficie del cultivo en cada finca y parcela
+    for (const [k, c] of Object.entries(porCultivo))
+      for (const f of Object.values(c.fincas || {})) {
+        const rsF = recintos.filter((r) => r.cultivo_id === k && (r.finca_nombre || "Sin finca") === f.nombre);
+        f.ha = rsF.reduce((s, r) => s + (+r.superficie_sigpac_ha || 0), 0);
+        f.haParcela = {};
+        for (const r of rsF) f.haParcela[r.parcela_nombre || "Parcela"] = (f.haParcela[r.parcela_nombre || "Parcela"] || 0) + (+r.superficie_sigpac_ha || 0);
+      }
     return porCultivo;
   }, [entregas, recintos]);
 
@@ -163,6 +190,37 @@ function Cosechas() {
                     </span>
                   </div>
                 ))}
+              {Object.keys(c.fincas || {}).length > 0 && (
+                <>
+                  <p className="mb-1 mt-4 text-xs font-bold uppercase text-stone-500">Por finca</p>
+                  {Object.values(c.fincas)
+                    .sort((a, b) => b.kilos - a.kilos)
+                    .map((f) => (
+                      <details key={f.nombre} className="border-b border-stone-100 py-1.5 last:border-0">
+                        <summary className="flex cursor-pointer list-none items-center justify-between text-[15px]">
+                          <span>
+                            <b>{f.nombre}</b> <span className="text-stone-500">· {num((f.kilos / c.kilos) * 100, 0)} %</span>
+                          </span>
+                          <span className="text-right">
+                            {num(f.kilos, 0)} kg
+                            {f.ha > 0 && <span className="block text-xs text-stone-500">{num(f.kilos / f.ha, 0)} kg/ha · {num(f.ha, 2)} ha</span>}
+                          </span>
+                        </summary>
+                        {Object.entries(f.parcelas)
+                          .sort((a, b) => b[1] - a[1])
+                          .map(([pn, kg]) => (
+                            <div key={pn} className="flex justify-between py-1 pl-3 text-sm text-stone-600">
+                              <span>{pn}</span>
+                              <span>
+                                {num(kg, 0)} kg{f.haParcela?.[pn] > 0 ? ` · ${num(kg / f.haParcela[pn], 0)} kg/ha` : ""}
+                              </span>
+                            </div>
+                          ))}
+                      </details>
+                    ))}
+                  <p className="mt-1 text-xs text-stone-400">Si una entrega es de varias parcelas sin kilos de cada una, se reparte según su superficie.</p>
+                </>
+              )}
               <p className="mb-1 mt-4 text-xs font-bold uppercase text-stone-500">Por destino</p>
               {Object.entries(c.destinos).map(([dn, kg]) => (
                 <div key={dn} className="flex justify-between py-1 text-[15px]">
