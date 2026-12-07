@@ -249,7 +249,9 @@ function Cosechas() {
               <p className="text-sm text-stone-500">
                 {[
                   e.calidad,
-                  e.rendimiento_pct != null && `rend. ${num(e.rendimiento_pct, 1)} %`,
+                  e.rendimiento_pct != null && `rend. ind. ${num(e.rendimiento_pct, 2)} %`,
+                  e.rendimiento_lab_pct != null && `lab. ${num(e.rendimiento_lab_pct, 2)} %`,
+                  e.mgms_pct != null && `MGMS ${num(e.mgms_pct, 2)} %`,
                   e.humedad_pct != null && `hum. ${num(e.humedad_pct, 1)} %`,
                   e.entregas_cosecha_recintos?.length &&
                     recintos.filter((r) => e.entregas_cosecha_recintos.some((x) => x.recinto_id === r.id)).map((r) => r.parcela_nombre).join(", "),
@@ -340,6 +342,9 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
     kilos_brutos: item?.kilos_brutos ?? "",
     calidad: item?.calidad || null,
     rendimiento_pct: item?.rendimiento_pct ?? "",
+    rendimiento_lab_pct: item?.rendimiento_lab_pct ?? "",
+    indice_corrector: item?.indice_corrector ?? "",
+    mgms_pct: item?.mgms_pct ?? "",
     humedad_pct: item?.humedad_pct ?? "",
     impurezas_pct: item?.impurezas_pct ?? "",
     acidez: item?.acidez ?? "",
@@ -413,6 +418,9 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
           kilos_brutos: r.kilos_brutos ?? x.kilos_brutos,
           calidad: r.calidad || x.calidad,
           rendimiento_pct: r.rendimiento_pct ?? x.rendimiento_pct,
+          rendimiento_lab_pct: r.rendimiento_lab_pct ?? x.rendimiento_lab_pct,
+          indice_corrector: r.indice_corrector ?? x.indice_corrector,
+          mgms_pct: r.mgms_pct ?? x.mgms_pct,
           humedad_pct: r.humedad_pct ?? x.humedad_pct,
           impurezas_pct: r.impurezas_pct ?? x.impurezas_pct,
           acidez: r.acidez ?? x.acidez,
@@ -455,6 +463,9 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
         kilos_netos: n(f.kilos_netos),
         kilos_brutos: n(f.kilos_brutos),
         rendimiento_pct: n(f.rendimiento_pct),
+        rendimiento_lab_pct: n(f.rendimiento_lab_pct),
+        indice_corrector: n(f.indice_corrector),
+        mgms_pct: n(f.mgms_pct),
         humedad_pct: n(f.humedad_pct),
         impurezas_pct: n(f.impurezas_pct),
         acidez: n(f.acidez),
@@ -558,15 +569,13 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
         )}
       </div>
 
+      {olivar && <RendimientosAceituna f={f} setF={setF} />}
       <div className="grid grid-cols-3 gap-2">
-        {olivar && (
-          <Campo etiqueta="Rendimiento %">
-            <Input inputMode="decimal" value={f.rendimiento_pct} onChange={(e) => set("rendimiento_pct", e.target.value)} />
+        {!olivar && (
+          <Campo etiqueta="Humedad %">
+            <Input inputMode="decimal" value={f.humedad_pct} onChange={(e) => set("humedad_pct", e.target.value)} />
           </Campo>
         )}
-        <Campo etiqueta="Humedad %">
-          <Input inputMode="decimal" value={f.humedad_pct} onChange={(e) => set("humedad_pct", e.target.value)} />
-        </Campo>
         <Campo etiqueta="Impurezas %">
           <Input inputMode="decimal" value={f.impurezas_pct} onChange={(e) => set("impurezas_pct", e.target.value)} />
         </Campo>
@@ -582,7 +591,7 @@ function FormEntrega({ item, bandeja, destinos, entregas, onHecho }) {
           <Input value={f.numero_ticket} onChange={(e) => set("numero_ticket", e.target.value)} />
         </Campo>
       </div>
-      {olivar && kg && n(f.rendimiento_pct) ? <p className="text-sm text-olivo-800">≈ {num((kg * n(f.rendimiento_pct)) / 100, 0)} kg de aceite</p> : null}
+      {olivar && kg && n(f.rendimiento_pct) ? <p className="text-sm text-olivo-800">≈ {num((kg * n(f.rendimiento_pct)) / 100, 0)} kg de aceite (con el rendimiento industrial)</p> : null}
 
       {esGestor && (
         <div className="rounded-2xl bg-white p-3">
@@ -728,6 +737,93 @@ function FormLiquidacion({ destinos, entregas, onHecho }) {
       <Boton grande className="w-full" disabled={!elegidas.length || faltan.length > 0 || guardando} onClick={guardar}>
         {guardando ? "Guardando…" : "Guardar liquidación"}
       </Boton>
+    </div>
+  );
+}
+
+// Rendimientos de la aceituna. Dos triángulos de datos: al rellenar dos, el tercero se calcula solo.
+//   industrial = laboratorio − índice corrector
+//   laboratorio = MGMS × (100 − humedad) / 100
+const nn = (x) => (x === "" || x == null || isNaN(Number(String(x).replace(",", "."))) ? null : Number(String(x).replace(",", ".")));
+const r2 = (x) => (x == null || !isFinite(x) ? "" : String(Math.round(x * 100) / 100));
+const T_IND = ["rendimiento_lab_pct", "indice_corrector", "rendimiento_pct"];
+const T_MG = ["mgms_pct", "humedad_pct", "rendimiento_lab_pct"];
+function resolver(t, v, objetivo) {
+  if (t === T_IND) {
+    const [lab, idx, ind] = t.map((k) => nn(v[k]));
+    if (objetivo === "rendimiento_pct" && lab != null && idx != null) return r2(lab - idx);
+    if (objetivo === "indice_corrector" && lab != null && ind != null) return r2(lab - ind);
+    if (objetivo === "rendimiento_lab_pct" && idx != null && ind != null) return r2(ind + idx);
+  } else {
+    const [mg, h, lab] = t.map((k) => nn(v[k]));
+    if (objetivo === "rendimiento_lab_pct" && mg != null && h != null) return r2((mg * (100 - h)) / 100);
+    if (objetivo === "mgms_pct" && lab != null && h != null && h < 100) return r2((lab * 100) / (100 - h));
+    if (objetivo === "humedad_pct" && lab != null && mg) return r2(100 - (lab * 100) / mg);
+  }
+  return null;
+}
+
+function RendimientosAceituna({ f, setF }) {
+  // Orden de lo último que ha tecleado el usuario en cada triángulo: se calcula el campo que no está entre los dos últimos
+  const [orden, setOrden] = useState(() => ({
+    ind: T_IND.filter((k) => f[k] !== "" && f[k] != null).slice(0, 2),
+    mg: T_MG.filter((k) => f[k] !== "" && f[k] != null).slice(0, 2),
+  }));
+  const [auto, setAuto] = useState({});
+
+  function cambiar(k, valor) {
+    let v = { ...f, [k]: valor };
+    const nuevoOrden = { ...orden };
+    const nuevosAuto = { ...auto, [k]: false };
+    const paso = (clave, t, editado) => {
+      if (!t.includes(editado)) return;
+      const o = [editado, ...nuevoOrden[clave].filter((x) => x !== editado)].slice(0, 2);
+      nuevoOrden[clave] = o;
+      if (o.length < 2) return;
+      const objetivo = t.find((x) => !o.includes(x));
+      const res = resolver(t, v, objetivo);
+      if (res != null && res !== "") {
+        v = { ...v, [objetivo]: res };
+        nuevosAuto[objetivo] = true;
+        return objetivo;
+      }
+    };
+    // Primero MGMS/humedad/laboratorio; si eso calcula el laboratorio, se propaga al industrial
+    const calc = paso("mg", T_MG, k);
+    if (T_IND.includes(k)) paso("ind", T_IND, k);
+    else if (calc === "rendimiento_lab_pct") {
+      const o = nuevoOrden.ind.includes("rendimiento_lab_pct") ? nuevoOrden.ind : ["rendimiento_lab_pct", ...nuevoOrden.ind].slice(0, 2);
+      nuevoOrden.ind = o;
+      if (o.length === 2) {
+        const objetivo = T_IND.find((x) => !o.includes(x));
+        const res = resolver(T_IND, v, objetivo);
+        if (res) {
+          v = { ...v, [objetivo]: res };
+          nuevosAuto[objetivo] = true;
+        }
+      }
+    }
+    setOrden(nuevoOrden);
+    setAuto(nuevosAuto);
+    setF(v);
+  }
+
+  const campo = (k, t, ayuda) => (
+    <Campo etiqueta={t} ayuda={auto[k] ? "Calculado" : ayuda}>
+      <Input inputMode="decimal" className={auto[k] ? "!border-olivo-300 !bg-olivo-50 font-bold text-olivo-900" : ""} value={f[k] ?? ""} onChange={(e) => cambiar(k, e.target.value)} />
+    </Campo>
+  );
+  return (
+    <div className="space-y-2 rounded-2xl bg-olivo-50/60 p-3">
+      <p className="text-sm font-bold text-olivo-900">Rendimiento de la aceituna</p>
+      <div className="grid grid-cols-3 gap-2">
+        {campo("rendimiento_lab_pct", "Rend. laboratorio %")}
+        {campo("indice_corrector", "Índice corrector")}
+        {campo("rendimiento_pct", "Rend. industrial %", "El que se liquida")}
+        {campo("mgms_pct", "MGMS %", "Grasa s/ materia seca")}
+        {campo("humedad_pct", "Humedad %")}
+      </div>
+      <p className="text-xs text-stone-600">Rellena dos de cada grupo y el tercero se calcula solo: industrial = laboratorio − índice corrector · laboratorio = MGMS × (100 − humedad) / 100.</p>
     </div>
   );
 }
