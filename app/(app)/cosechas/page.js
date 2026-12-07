@@ -764,47 +764,38 @@ function resolver(t, v, objetivo) {
 }
 
 function RendimientosAceituna({ f, setF }) {
-  // Orden de lo último que ha tecleado el usuario en cada triángulo: se calcula el campo que no está entre los dos últimos
-  const [orden, setOrden] = useState(() => ({
-    ind: T_IND.filter((k) => f[k] !== "" && f[k] != null).slice(0, 2),
-    mg: T_MG.filter((k) => f[k] !== "" && f[k] != null).slice(0, 2),
-  }));
+  // auto[k] = calculado por la app; tocado[k] = momento en que el usuario lo escribió
   const [auto, setAuto] = useState({});
+  const [tocado, setTocado] = useState({});
+  const lleno = (v, k) => nn(v[k]) != null;
 
   function cambiar(k, valor) {
     let v = { ...f, [k]: valor };
-    const nuevoOrden = { ...orden };
-    const nuevosAuto = { ...auto, [k]: false };
-    const paso = (clave, t, editado) => {
-      if (!t.includes(editado)) return;
-      const o = [editado, ...nuevoOrden[clave].filter((x) => x !== editado)].slice(0, 2);
-      nuevoOrden[clave] = o;
-      if (o.length < 2) return;
-      const objetivo = t.find((x) => !o.includes(x));
-      const res = resolver(t, v, objetivo);
-      if (res != null && res !== "") {
-        v = { ...v, [objetivo]: res };
-        nuevosAuto[objetivo] = true;
-        return objetivo;
-      }
-    };
-    // Primero MGMS/humedad/laboratorio; si eso calcula el laboratorio, se propaga al industrial
-    const calc = paso("mg", T_MG, k);
-    if (T_IND.includes(k)) paso("ind", T_IND, k);
-    else if (calc === "rendimiento_lab_pct") {
-      const o = nuevoOrden.ind.includes("rendimiento_lab_pct") ? nuevoOrden.ind : ["rendimiento_lab_pct", ...nuevoOrden.ind].slice(0, 2);
-      nuevoOrden.ind = o;
-      if (o.length === 2) {
-        const objetivo = T_IND.find((x) => !o.includes(x));
-        const res = resolver(T_IND, v, objetivo);
-        if (res) {
+    const au = { ...auto, [k]: false };
+    const to = { ...tocado, [k]: Date.now() };
+    const cambiados = new Set([k]); // solo se recalcula un grupo si ha cambiado algo suyo
+    // Se repasan los dos grupos (dos vueltas, porque el de laboratorio enlaza ambos)
+    for (let vuelta = 0; vuelta < 2; vuelta++) {
+      for (const t of [T_MG, T_IND]) {
+        if (!t.some((x) => cambiados.has(x))) continue;
+        const llenos = t.filter((x) => lleno(v, x));
+        let objetivo = null;
+        if (llenos.length === 2) objetivo = t.find((x) => !lleno(v, x));
+        else if (llenos.length === 3) {
+          // Se recalcula el que calculó la app; si no hay, el que el usuario tocó hace más tiempo (nunca el que acaba de escribir)
+          objetivo = t.find((x) => au[x] && x !== k) || t.filter((x) => x !== k).sort((a, b) => (to[a] || 0) - (to[b] || 0))[0];
+        }
+        if (!objetivo || objetivo === k) continue;
+        const res = resolver(t, v, objetivo);
+        if (res != null && res !== "" && res !== String(v[objetivo])) {
           v = { ...v, [objetivo]: res };
-          nuevosAuto[objetivo] = true;
+          au[objetivo] = true;
+          cambiados.add(objetivo);
         }
       }
     }
-    setOrden(nuevoOrden);
-    setAuto(nuevosAuto);
+    setAuto(au);
+    setTocado(to);
     setF(v);
   }
 
