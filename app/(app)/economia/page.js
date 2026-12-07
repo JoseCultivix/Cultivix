@@ -145,13 +145,18 @@ export default function Economia() {
     }
     const equiposTabla = [];
     for (const k of ["maquinas", "aperos"]) {
-      for (const [id, e] of Object.entries(gastoEquipo[k])) {
+      const lista = k === "maquinas" ? maquinaria : aperos;
+      const ids = new Set([...Object.keys(gastoEquipo[k]), ...Object.keys(horasEquipoRecinto[k])]);
+      for (const id of ids) {
+        const e = gastoEquipo[k][id] || 0;
         const hr = horasEquipoRecinto[k][id] || {};
         const H = Object.values(hr).reduce((a, b) => a + b, 0);
-        if (H > 0) for (const [rid, h] of Object.entries(hr)) sumarParcela(rid, (e * h) / H);
+        if (H > 0 && e) for (const [rid, h] of Object.entries(hr)) sumarParcela(rid, (e * h) / H);
         if (H > 0) equiposRepartido += e;
-        const lista = k === "maquinas" ? maquinaria : aperos;
-        equiposTabla.push({ id, nombre: lista.find((x) => x.id === id)?.nombre || (k === "maquinas" ? "Máquina" : "Apero"), gasto: e, horas: H, repartido: H > 0 });
+        const eq = lista.find((x) => x.id === id);
+        const amort = H * (+eq?.coste_hora || 0);
+        const tarifa = +eq?.tarifa_terceros_hora || 0;
+        equiposTabla.push({ id, nombre: eq?.nombre || (k === "maquinas" ? "Máquina" : "Apero"), gasto: e, amort, total: e + amort, horas: H, repartido: H > 0 || !e, aTarifa: tarifa ? H * tarifa : null });
       }
     }
     for (const x of datos.reparto) {
@@ -199,12 +204,12 @@ export default function Economia() {
 
           <Tarjeta className="mt-3">
             <Barra etiqueta="Mano de obra" valor={r.mo} total={totalCostes} color="bg-olivo-600" />
-            <Barra etiqueta="Maquinaria y aperos" valor={r.maq} total={totalCostes} color="bg-tierra-500" />
+            <Barra etiqueta="Amortización de máquinas y aperos" valor={r.maq} total={totalCostes} color="bg-tierra-500" />
             <Barra etiqueta="Productos aplicados" valor={r.prod} total={totalCostes} color="bg-amber-500" />
             <Barra etiqueta="Gastos directos a parcelas" valor={r.directos} total={totalCostes} color="bg-sky-500" />
-            <Barra etiqueta="Gasoil, repuestos y reparaciones" valor={r.equiposRepartido} total={totalCostes} color="bg-stone-500" />
+            <Barra etiqueta="Gasoil, reparaciones y seguros de máquinas" valor={r.equiposRepartido} total={totalCostes} color="bg-stone-500" />
             <p className="mt-2 text-xs text-stone-500">
-              Partes: horas × coste/hora de personas y máquinas, y productos aplicados × precio medio de compra. Compras: lo imputado a parcelas o fincas se reparte por hectáreas; lo imputado a máquinas y aperos, entre las parcelas según las horas que han trabajado en cada una.
+              Cada gasto se cuenta una sola vez: personas por sus horas; máquinas, solo su amortización por hora (el gasoil, las reparaciones y el seguro vienen de Compras); productos aplicados × precio medio de compra. Compras: lo imputado a parcelas o fincas se reparte por hectáreas; lo imputado a máquinas y aperos, entre las parcelas según las horas que han trabajado en cada una.
             </p>
           </Tarjeta>
 
@@ -236,27 +241,32 @@ export default function Economia() {
           {r.equiposTabla.length > 0 && (
             <Seccion titulo="Gasto real de máquinas y aperos">
               <Tarjeta className="!p-0">
-                <div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 border-b border-stone-100 px-4 py-2 text-xs font-bold uppercase text-stone-500">
-                  <span>Equipo</span>
-                  <span className="text-right">Gasto</span>
-                  <span className="text-right">Horas</span>
-                  <span className="text-right">€/hora</span>
-                </div>
                 {r.equiposTabla
-                  .sort((a, b) => b.gasto - a.gasto)
+                  .sort((a, b) => b.total - a.total)
                   .map((x) => (
-                    <div key={x.id} className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 border-b border-stone-100 px-4 py-2.5 text-[15px] last:border-0">
-                      <span className="font-semibold">
-                        {x.nombre}
-                        {!x.repartido && <span className="block text-xs font-normal text-amber-700">Sin horas en partes: no se ha repartido a parcelas</span>}
-                      </span>
-                      <span className="text-right">{euros(x.gasto)}</span>
-                      <span className="text-right">{num(x.horas, 1)}</span>
-                      <b className="text-right">{x.horas > 0 ? euros(x.gasto / x.horas) : "—"}</b>
+                    <div key={x.id} className="border-b border-stone-100 px-4 py-2.5 text-[15px] last:border-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-semibold">
+                          {x.nombre}
+                          <span className="block text-xs font-normal text-stone-500">
+                            {num(x.horas, 1)} h · gastos {euros(x.gasto)} · amortización {euros(x.amort)}
+                          </span>
+                          {!x.repartido && <span className="block text-xs font-normal text-amber-700">Sin horas en partes: no se ha repartido a parcelas</span>}
+                        </span>
+                        <span className="text-right">
+                          <b className="block">{euros(x.total)}</b>
+                          {x.horas > 0 && <span className="block text-xs text-stone-500">{euros(x.total / x.horas)}/h</span>}
+                        </span>
+                      </div>
+                      {x.aTarifa != null && x.horas > 0 && (
+                        <p className={`mt-1 text-xs font-semibold ${x.aTarifa >= x.total ? "text-olivo-700" : "text-amber-700"}`}>
+                          A tarifa de terceros serían {euros(x.aTarifa)}: {x.aTarifa >= x.total ? `con tu máquina ahorras ${euros(x.aTarifa - x.total)}` : `te sale ${euros(x.total - x.aTarifa)} más cara que contratarlo`} (sin contar el tractorista)
+                        </p>
+                      )}
                     </div>
                   ))}
               </Tarjeta>
-              <p className="mt-2 text-xs text-stone-500">Gasoil, repuestos, reparaciones y horas de mantenimiento con medios propios de cada equipo. Se suman al coste/hora que tengas puesto en la ficha de la máquina: deja en ese coste/hora solo la amortización y el seguro.</p>
+              <p className="mt-2 text-xs text-stone-500">Coste real de cada equipo: gastos apuntados en Compras (gasoil, repuestos, reparaciones, seguro), horas de taller propio y su amortización. El tractorista va en mano de obra. La tarifa de terceros no se suma: solo sirve para comparar.</p>
             </Seccion>
           )}
 

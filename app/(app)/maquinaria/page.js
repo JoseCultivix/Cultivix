@@ -73,7 +73,12 @@ export default function Maquinaria() {
         <button type="button" className="w-full text-left" onClick={() => esGestor && setHoja({ tipo, item })}>
           <div className="flex items-start justify-between">
             <p className="text-lg font-extrabold text-olivo-900">{item.nombre}</p>
-            {esGestor && item.coste_hora > 0 && <span className="text-sm text-stone-500">{euros(item.coste_hora)}/h</span>}
+            {esGestor && (item.coste_hora > 0 || item.tarifa_terceros_hora > 0) && (
+              <span className="text-right text-xs text-stone-500">
+                {item.coste_hora > 0 && <span className="block">Amort. {euros(item.coste_hora)}/h</span>}
+                {item.tarifa_terceros_hora > 0 && <span className="block">Tarifa {euros(item.tarifa_terceros_hora)}/h</span>}
+              </span>
+            )}
           </div>
           <p className="text-sm text-stone-500">{[item.marca, item.modelo, item.matricula].filter(Boolean).join(" · ") || item.tipo}</p>
         </button>
@@ -147,10 +152,14 @@ export default function Maquinaria() {
 }
 
 function FormEquipo({ tipo, item, empresaId, onHecho }) {
-  const [f, setF] = useState(item || { nombre: "", tipo: "", marca: "", modelo: "", matricula: "", numero_roma: "", coste_hora: "", requiere_iteaf: false });
+  const [f, setF] = useState(item || { nombre: "", tipo: "", marca: "", modelo: "", matricula: "", numero_roma: "", coste_hora: "", requiere_iteaf: false, tarifa_terceros_hora: "", valor_compra: "", valor_residual: "", vida_util_anios: "", horas_anio: "" });
+  const num0 = (x) => (x === "" || x == null ? null : Number(String(x).replace(",", ".")));
+  // Amortización por hora = (valor de compra − valor residual) / (años de vida útil × horas de uso al año)
+  const amortCalc = num0(f.valor_compra) && num0(f.vida_util_anios) && num0(f.horas_anio) ? Math.max(0, (num0(f.valor_compra) - (num0(f.valor_residual) || 0)) / (num0(f.vida_util_anios) * num0(f.horas_anio))) : null;
   const tabla = tipo === "maquina" ? "maquinaria" : "aperos";
   async function guardar() {
-    const datos = { empresa_id: empresaId, nombre: f.nombre, tipo: f.tipo || null, marca: f.marca || null, modelo: f.modelo || null, coste_hora: Number(String(f.coste_hora || 0).replace(",", ".")), numero_roma: f.numero_roma || null, requiere_iteaf: !!f.requiere_iteaf };
+    const datos = { empresa_id: empresaId, nombre: f.nombre, tipo: f.tipo || null, marca: f.marca || null, modelo: f.modelo || null, coste_hora: amortCalc != null ? Math.round(amortCalc * 100) / 100 : num0(f.coste_hora) || 0, numero_roma: f.numero_roma || null, requiere_iteaf: !!f.requiere_iteaf,
+      tarifa_terceros_hora: num0(f.tarifa_terceros_hora), valor_compra: num0(f.valor_compra), valor_residual: num0(f.valor_residual), vida_util_anios: num0(f.vida_util_anios), horas_anio: num0(f.horas_anio) };
     if (tipo === "maquina") Object.assign(datos, { matricula: f.matricula || null });
     const { error } = item ? await supabase.from(tabla).update(datos).eq("id", item.id) : await supabase.from(tabla).insert(datos);
     if (error) return alert(error.message);
@@ -189,9 +198,36 @@ function FormEquipo({ tipo, item, empresaId, onHecho }) {
             <span className="block text-sm text-stone-600">Atomizador, pulverizador, cuba… Está obligado a pasar la inspección ITEAF y la app te avisará de cuándo toca.</span>
           </span>
         </label>
-        <Campo etiqueta="Coste por hora (€)" ayuda="Gasoil, amortización, mantenimiento…" className="col-span-2">
-          <Input inputMode="decimal" {...c("coste_hora")} />
-        </Campo>
+        <div className="col-span-2 space-y-2 rounded-2xl bg-olivo-50 p-3">
+          <p className="text-sm font-bold text-olivo-900">Amortización (lo que cuenta en tus costes)</p>
+          <p className="text-xs text-olivo-900">Solo el desgaste de la máquina. El gasoil, las reparaciones y el seguro se suman desde Compras, y el tractorista desde Personal: si los pusieras aquí, se contarían dos veces.</p>
+          <div className="grid grid-cols-2 gap-2">
+            <Campo etiqueta="Valor de compra (€)">
+              <Input inputMode="decimal" {...c("valor_compra")} />
+            </Campo>
+            <Campo etiqueta="Valor al venderla (€)" ayuda="Opcional">
+              <Input inputMode="decimal" {...c("valor_residual")} />
+            </Campo>
+            <Campo etiqueta="Años de vida útil">
+              <Input inputMode="decimal" {...c("vida_util_anios")} placeholder="10–15" />
+            </Campo>
+            <Campo etiqueta="Horas de uso al año">
+              <Input inputMode="decimal" {...c("horas_anio")} />
+            </Campo>
+          </div>
+          {amortCalc != null ? (
+            <p className="text-[15px] font-bold text-olivo-900">Amortización: {euros(amortCalc)}/hora</p>
+          ) : (
+            <Campo etiqueta="…o pon directamente la amortización por hora (€)" ayuda="Si ya está amortizada, déjalo en 0">
+              <Input inputMode="decimal" {...c("coste_hora")} />
+            </Campo>
+          )}
+        </div>
+        <div className="col-span-2 space-y-2 rounded-2xl bg-stone-100 p-3">
+          <Campo etiqueta="Tarifa a terceros (€/hora)" ayuda="Lo que cobrarías por este trabajo, o te cobraría una empresa. No se suma a tus costes: sirve para comparar en Economía.">
+            <Input inputMode="decimal" {...c("tarifa_terceros_hora")} />
+          </Campo>
+        </div>
       </div>
       <Boton grande className="w-full" disabled={!f.nombre} onClick={guardar}>
         Guardar
