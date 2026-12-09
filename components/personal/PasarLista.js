@@ -34,19 +34,25 @@ export default function PasarLista({ trabajadores, cuadrillas, fechaInicial }) {
   const [guardando, setGuardando] = useState(false);
   const [editarDonde, setEditarDonde] = useState(null); // índice del grupo
   const [editarPersona, setEditarPersona] = useState(null); // {g, id}
+  const [desdePartes, setDesdePartes] = useState([]); // jornadas que salen de los partes de trabajo
 
   // Trabajadores de alta ese día (o con jornada registrada ese día)
   const deAlta = (t) => (!t.fecha_alta || t.fecha_alta <= fecha) && (!t.fecha_baja || t.fecha_baja >= fecha) && t.tipo_trabajador !== "propietario";
 
   async function cargar() {
     setGrupos(null);
-    const { data: js } = await supabase
+    const { data: js_ } = await supabase
       .from("jornadas")
       .select("*, partes_trabajo(id, labor_id, observaciones, partes_trabajo_recintos(recinto_id))")
       .eq("empresa_id", empresaId)
       .eq("fecha", fecha);
     const h = horarioGuardado();
-    const enLista = new Set((js || []).map((j) => j.trabajador_id));
+    // Quien ya tiene horas por sus partes de trabajo no entra en la lista (si no, se contaría dos veces)
+    const dp = (js_ || []).filter((j) => j.origen === "partes");
+    setDesdePartes(dp);
+    const conParte = new Set(dp.map((j) => j.trabajador_id));
+    const js = (js_ || []).filter((j) => j.origen !== "partes");
+    const enLista = new Set([...js.map((j) => j.trabajador_id), ...conParte]);
     if (js?.length) {
       // Reconstruir los grupos de lo ya guardado
       const mapa = new Map();
@@ -92,12 +98,12 @@ export default function PasarLista({ trabajadores, cuadrillas, fechaInicial }) {
       const gs = [];
       const usados = new Set();
       for (const c of cuadrillas.filter((c) => c.activa)) {
-        const miembros = c.miembros.filter((id) => trabajadores.some((t) => t.id === id && deAlta(t)) && !usados.has(id));
+        const miembros = c.miembros.filter((id) => trabajadores.some((t) => t.id === id && deAlta(t)) && !usados.has(id) && !conParte.has(id));
         if (!miembros.length) continue;
         miembros.forEach((id) => usados.add(id));
         gs.push({ clave: "c" + c.id, parte_id: null, cuadrilla_id: c.id, titulo: c.nombre, ...h, labor_id: "", recinto_ids: [], observaciones: "", personas: Object.fromEntries(miembros.map((id) => [id, { presente: false }])) });
       }
-      const resto = trabajadores.filter((t) => deAlta(t) && !usados.has(t.id));
+      const resto = trabajadores.filter((t) => deAlta(t) && !usados.has(t.id) && !conParte.has(t.id));
       if (resto.length) gs.push({ clave: "resto", parte_id: null, cuadrilla_id: null, titulo: gs.length ? "Sin cuadrilla" : "Trabajadores", ...h, labor_id: "", recinto_ids: [], observaciones: "", personas: Object.fromEntries(resto.map((t) => [t.id, { presente: false }])) });
       setGrupos(gs);
       setYaGuardado(false);
@@ -271,6 +277,22 @@ export default function PasarLista({ trabajadores, cuadrillas, fechaInicial }) {
             </Tarjeta>
           );
         })
+      )}
+
+      {desdePartes.length > 0 && (
+        <Tarjeta className="space-y-1">
+          <p className="font-extrabold text-olivo-900">📋 Ya registrados por sus partes de trabajo</p>
+          {desdePartes.map((j) => {
+            const t = trabajadores.find((x) => x.id === j.trabajador_id);
+            return (
+              <p key={j.id} className="text-[15px] text-stone-700">
+                {t ? nombreT(t) : "Trabajador"} · <b>{num(j.horas, 2)} h</b>
+                {j.entrada && j.salida ? ` (${corta(j.entrada)}–${corta(j.salida)})` : ""}
+              </p>
+            );
+          })}
+          <p className="text-xs text-stone-500">Sus horas salen de los trabajos apuntados ese día. Para cambiarlas, edita el parte en Partes o en el Calendario.</p>
+        </Tarjeta>
       )}
 
       {grupos && (
